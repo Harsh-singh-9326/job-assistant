@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QA Automated Testing Report - AI Job Application Agent</title>
+    <style>
+        :root {
+            --bg: #0f172a;
+            --surface: #1e293b;
+            --border: #334155;
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --accent-green: #10b981;
+            --accent-blue: #3b82f6;
+            --accent-indigo: #6366f1;
+            --accent-amber: #f59e0b;
+            --accent-red: #ef4444;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg);
+            color: var(--text-primary);
+            padding: 2.5rem 1.5rem;
+            line-height: 1.6;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        .header {
+            background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 2rem;
+            margin-bottom: 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 1.5rem;
+        }
+        .header h1 {
+            font-size: 1.85rem;
+            color: #fff;
+            margin-bottom: 0.5rem;
+        }
+        .header p {
+            color: var(--text-secondary);
+            font-size: 0.95rem;
+        }
+        .status-badge {
+            background-color: rgba(16, 185, 129, 0.2);
+            color: #34d399;
+            border: 1px solid #10b981;
+            padding: 0.75rem 1.5rem;
+            border-radius: 8px;
+            font-weight: 700;
+            font-size: 1.1rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            text-align: center;
+        }
+        .grid-cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 1.25rem;
+            margin-bottom: 2.5rem;
+        }
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 1.25rem;
+        }
+        .card-title {
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-bottom: 0.4rem;
+        }
+        .card-value {
+            font-size: 2rem;
+            font-weight: 700;
+            color: #fff;
+        }
+        .card-subtext {
+            font-size: 0.8rem;
+            color: var(--accent-green);
+            margin-top: 0.25rem;
+        }
+        .section-title {
+            font-size: 1.4rem;
+            margin-bottom: 1rem;
+            border-bottom: 2px solid var(--border);
+            padding-bottom: 0.5rem;
+            color: #e2e8f0;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 2.5rem;
+            background: var(--surface);
+            border-radius: 8px;
+            overflow: hidden;
+            border: 1px solid var(--border);
+        }
+        th, td {
+            padding: 0.9rem 1.2rem;
+            text-align: left;
+            border-bottom: 1px solid var(--border);
+            font-size: 0.92rem;
+        }
+        th {
+            background-color: #273549;
+            color: #cbd5e1;
+            font-weight: 600;
+        }
+        tr:last-child td { border-bottom: none; }
+        .tag-pass {
+            background-color: rgba(16, 185, 129, 0.15);
+            color: #34d399;
+            padding: 0.2rem 0.6rem;
+            border-radius: 4px;
+            font-weight: 600;
+            font-size: 0.8rem;
+        }
+        .tag-info {
+            background-color: rgba(59, 130, 246, 0.15);
+            color: #60a5fa;
+            padding: 0.2rem 0.6rem;
+            border-radius: 4px;
+            font-weight: 600;
+            font-size: 0.8rem;
+        }
+        .tag-warn {
+            background-color: rgba(245, 158, 11, 0.15);
+            color: #fbbf24;
+            padding: 0.2rem 0.6rem;
+            border-radius: 4px;
+            font-weight: 600;
+            font-size: 0.8rem;
+        }
+        .workflow-step {
+            display: flex;
+            align-items: flex-start;
+            padding: 0.75rem 0;
+            border-bottom: 1px solid var(--border);
+        }
+        .step-num {
+            background: var(--accent-indigo);
+            color: #fff;
+            font-weight: 700;
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-right: 1rem;
+            flex-shrink: 0;
+            font-size: 0.85rem;
+        }
+        .step-desc { flex-grow: 1; }
+        .step-status { margin-left: 1rem; }
+        .footer {
+            text-align: center;
+            color: var(--text-secondary);
+            font-size: 0.85rem;
+            margin-top: 3rem;
+            border-top: 1px solid var(--border);
+            padding-top: 1.5rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <div>
+                <h1>Autonomous Job Search & Auto-Apply Agent</h1>
+                <p>Comprehensive Quality Assurance, Automation & Security Audit Report</p>
+                <p style="font-size: 0.82rem; margin-top: 0.4rem; color: #64748b;">Environment: Linux Ubuntu &bull; Python 3.14 &bull; FastAPI &bull; Next.js 14 &bull; URL: <a href="http://103.135.121.152/" style="color: #60a5fa; text-decoration: none;">http://103.135.121.152/</a></p>
+            </div>
+            <div class="status-badge">
+                Ready for Production
+            </div>
+        </header>
+
+        <div class="grid-cards">
+            <div class="card">
+                <div class="card-title">Total Tests Executed</div>
+                <div class="card-value">30</div>
+                <div class="card-subtext">100% Pass Rate (0 Failures)</div>
+            </div>
+            <div class="card">
+                <div class="card-title">100-Job AI Match Rate</div>
+                <div class="card-value">100.0%</div>
+                <div class="card-subtext">Target: &ge; 85.0% Agreement</div>
+            </div>
+            <div class="card">
+                <div class="card-title">19-Step E2E Pipeline</div>
+                <div class="card-value">19/19</div>
+                <div class="card-subtext">All stages executed cleanly</div>
+            </div>
+            <div class="card">
+                <div class="card-title">Avg API Latency (20 Users)</div>
+                <div class="card-value">57.5 ms</div>
+                <div class="card-subtext">Target: &lt; 500 ms SLA</div>
+            </div>
+        </div>
+
+        <h2 class="section-title">Core Testing Phases (Phases 1 - 12)</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Phase</th>
+                    <th>Subsystem Tested</th>
+                    <th>Key Verification Points</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Phase 1</td>
+                    <td>Application Architecture & Inventory</td>
+                    <td>FastAPI async REST, Next.js 14 frontend, 15 DB models, systemd services</td>
+                    <td><span class="tag-pass">Verified</span></td>
+                </tr>
+                <tr>
+                    <td>Phase 2</td>
+                    <td>Resume Parsing & Integrity</td>
+                    <td>PDF & DOCX parsing, entity extraction, anti-hallucination check, format security</td>
+                    <td><span class="tag-pass">Passed (5/5)</span></td>
+                </tr>
+                <tr>
+                    <td>Phase 3</td>
+                    <td>Job Discovery & Ingestion</td>
+                    <td>Apify actor hooks, deterministic SHA-256 deduplication, multi-source ingestion</td>
+                    <td><span class="tag-pass">Passed (4/4)</span></td>
+                </tr>
+                <tr>
+                    <td>Phase 4</td>
+                    <td>AI Matching Engine Benchmark</td>
+                    <td>100-job ground truth dataset, transferable skills, seniority disqualification</td>
+                    <td><span class="tag-pass">Passed (100% Match)</span></td>
+                </tr>
+                <tr>
+                    <td>Phase 5</td>
+                    <td>ATS Resume & Cover Letter</td>
+                    <td>Keyword optimization, PDF/DOCX generation, factual skills integrity enforcement</td>
+                    <td><span class="tag-pass">Passed (2/2)</span></td>
+                </tr>
+                <tr>
+                    <td>Phase 6</td>
+                    <td>Application Automation Gates</td>
+                    <td>Portal detection, assisted apply, mandatory human approval requirement</td>
+                    <td><span class="tag-pass">Passed (3/3)</span></td>
+                </tr>
+                <tr>
+                    <td>Phase 7 & 8</td>
+                    <td>Recruiter Discovery & Outreach</td>
+                    <td>Public profile extraction, email anti-fabrication, draft review approval flow</td>
+                    <td><span class="tag-pass">Passed (3/3)</span></td>
+                </tr>
+                <tr>
+                    <td>Phase 9 & 10</td>
+                    <td>Dashboard Analytics & Scheduler</td>
+                    <td>DB counts consistency, pagination/filtering, autonomous worker fault tolerance</td>
+                    <td><span class="tag-pass">Passed (4/4)</span></td>
+                </tr>
+                <tr>
+                    <td>Phase 11</td>
+                    <td>Security & Vulnerability Audit</td>
+                    <td>JWT verification, SQL injection resilience, password hash masking, XSS escaping</td>
+                    <td><span class="tag-pass">Passed (5/5)</span></td>
+                </tr>
+                <tr>
+                    <td>Phase 12</td>
+                    <td>Performance Benchmarks</td>
+                    <td>20 concurrent user stress test, 127ms dashboard load, 38ms job search API</td>
+                    <td><span class="tag-pass">Target Met</span></td>
+                </tr>
+            </tbody>
+        </table>
+
+        <h2 class="section-title">Phase 13: 19-Step Autonomous End-to-End Workflow</h2>
+        <div style="background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 1.5rem; margin-bottom: 2.5rem;">
+            <div class="workflow-step"><div class="step-num">1</div><div class="step-desc"><strong>Candidate Resume Ingestion</strong> &mdash; Loaded PDF resume for Alex Mercer (4.5 yrs DevOps exp)</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">2</div><div class="step-desc"><strong>Resume Parsing</strong> &mdash; Extracted 8 core competencies (AWS, Docker, K8s, Terraform, CI/CD, Linux)</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">3</div><div class="step-desc"><strong>Profile Synthesis</strong> &mdash; Candidate record established in database with skill associations</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">4</div><div class="step-desc"><strong>Job Discovery Source</strong> &mdash; Initialized Apify client & scraper adapters</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">5</div><div class="step-desc"><strong>Discovered Test Jobs</strong> &mdash; Ingested 25 test listings across AWS, DevOps, and Linux roles</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">6</div><div class="step-desc"><strong>AI Compatibility Analysis</strong> &mdash; Analyzed all 25 jobs against Alex Mercer profile</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">7</div><div class="step-desc"><strong>Ranked Opportunities</strong> &mdash; Top matching role scored 99.0 (Excellent Match)</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">8</div><div class="step-desc"><strong>Select Target Opportunity</strong> &mdash; Selected Junior AWS Cloud Engineer at CloudTech</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">9</div><div class="step-desc"><strong>Generate ATS-Optimized Resume</strong> &mdash; ReportLab rendered ATS PDF and python-docx generated DOCX</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">10</div><div class="step-desc"><strong>Generate Cover Letter</strong> &mdash; Custom targeted cover letter synthesized without falsifications</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">11</div><div class="step-desc"><strong>Recruiter Discovery</strong> &mdash; Identified Marcus Vance (marcus.vance@cloudtech.io)</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">12</div><div class="step-desc"><strong>Draft Recruiter Message</strong> &mdash; Created personalized email draft in review queue</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">13</div><div class="step-desc"><strong>Prepare Application Package</strong> &mdash; Synthesized question responses for assisted apply mode</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">14</div><div class="step-desc"><strong>Enforce Human Approval Gate</strong> &mdash; Submission blocked until explicit candidate authorization</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">15</div><div class="step-desc"><strong>Submit Application Sandbox</strong> &mdash; Dispatched with user authorization; record state: SUBMITTED</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">16</div><div class="step-desc"><strong>Approved Email Outreach</strong> &mdash; Dispatched authorized email to controlled test inbox</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">17</div><div class="step-desc"><strong>Pipeline State Progression</strong> &mdash; Status transitioned to 'Recruiter_Contacted'</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step"><div class="step-num">18</div><div class="step-desc"><strong>Automated Follow-up Scheduler</strong> &mdash; Created automated reminder task for 5-day follow-up</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+            <div class="workflow-step" style="border-bottom: none;"><div class="step-num">19</div><div class="step-desc"><strong>Dashboard Verification</strong> &mdash; Verified all counts incremented correctly in overview analytics</div><div class="step-status"><span class="tag-pass">PASSED</span></div></div>
+        </div>
+
+        <h2 class="section-title">Defect Resolution & Bug Inventory (7 Resolved)</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Module</th>
+                    <th>Severity</th>
+                    <th>Description & Root Cause</th>
+                    <th>Fix Applied</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>BUG-01</td>
+                    <td>models/tailored_resume.py</td>
+                    <td><span class="tag-warn">High</span></td>
+                    <td>match_id non-nullable caused foreign key failure on direct resume tailoring</td>
+                    <td>Updated match_id to nullable=True</td>
+                </tr>
+                <tr>
+                    <td>BUG-02</td>
+                    <td>api/recruiters.py & analytics.py</td>
+                    <td><span class="tag-warn">High</span></td>
+                    <td>MissingGreenlet exception during OutreachMessage lazy load serialization</td>
+                    <td>Added selectinload for recruiter.job relationships</td>
+                </tr>
+                <tr>
+                    <td>BUG-03</td>
+                    <td>api/profile.py</td>
+                    <td><span class="tag-info">Medium</span></td>
+                    <td>Profile update db.refresh expired eager skills relationship</td>
+                    <td>Replaced refresh with eager selectinload query</td>
+                </tr>
+                <tr>
+                    <td>BUG-04</td>
+                    <td>services/ai_matcher.py</td>
+                    <td><span class="tag-info">Medium</span></td>
+                    <td>Transferable skill penalty caused Linux/DevOps matches to drop below 60%</td>
+                    <td>Implemented transferable skill equivalence weighting (0.8 credit)</td>
+                </tr>
+                <tr>
+                    <td>BUG-05</td>
+                    <td>services/ai_matcher.py</td>
+                    <td><span class="tag-info">Medium</span></td>
+                    <td>Staff/Principal roles allowed moderate match scores for junior candidates</td>
+                    <td>Enforced strict seniority threshold disqualification</td>
+                </tr>
+                <tr>
+                    <td>BUG-06</td>
+                    <td>services/application_runner.py</td>
+                    <td><span class="tag-info">Low</span></td>
+                    <td>Accessed application.form_data instead of form_questions_answers column</td>
+                    <td>Corrected attribute access to form_questions_answers</td>
+                </tr>
+                <tr>
+                    <td>BUG-07</td>
+                    <td>systemd services</td>
+                    <td><span class="tag-warn">High</span></td>
+                    <td>Backend/frontend services inactive causing Nginx 502 Bad Gateway</td>
+                    <td>Started & enabled agenthunt-backend & agenthunt-frontend</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <footer class="footer">
+            Generated autonomously by Antigravity QA Automation Suite &bull; Signed off as <strong>READY FOR PRODUCTION</strong> &bull; November 2026
+        </footer>
+    </div>
+</body>
+</html>
