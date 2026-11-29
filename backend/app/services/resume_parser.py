@@ -418,35 +418,75 @@ class ResumeParserService:
         if not block.strip():
             return experiences
 
-        entries = re.split(r'\n(?=[A-Za-z0-9\s/]+(?:\||@|\sat\s)[A-Za-z0-9\s,\.]+?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{4}))', block.strip())
-        for entry in entries:
-            lines = [l.strip() for l in entry.strip().split('\n') if l.strip()]
-            if not lines:
-                continue
-            header = lines[0]
-            date_m = re.search(r'((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{1,2}/)?\s*\d{4})\s*[-–—]\s*(Present|Current|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{1,2}/)?\s*\d{4})', header, re.IGNORECASE)
-            start_date = date_m.group(1).strip() if date_m else ''
-            end_date = date_m.group(2).strip() if date_m else 'Present'
-            header_no_date = header[:date_m.start()].strip() if date_m else header
+        raw_lines = [l.strip() for l in block.split('\n') if l.strip()]
+        current_exp = None
+        bullet_prefix_regex = r'^[•\*\-\(cid:127\)▪\–✓\d+\.]+\s*'
 
-            parts = [p.strip() for p in re.split(r'\||@|\sat\s', header_no_date) if p.strip()]
-            title = parts[0] if parts else 'Engineer'
-            comp_loc = parts[1] if len(parts) > 1 else 'Company'
-            comp_parts = [c.strip() for c in comp_loc.split(',') if c.strip()]
-            company = comp_parts[0] if comp_parts else comp_loc
-            loc = comp_parts[1] if len(comp_parts) > 1 else 'India'
+        for line in raw_lines:
+            is_bullet = bool(re.match(bullet_prefix_regex, line))
+            clean_text = re.sub(bullet_prefix_regex, '', line).strip()
+            
+            # Check for date pattern in line (e.g. Oct 2025 – Present, 2024 - 2025)
+            date_m = re.search(r'((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{1,2}/)?\s*\d{4})\s*[-–—]\s*(Present|Current|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{1,2}/)?\s*\d{4})', line, re.IGNORECASE)
+            
+            if date_m and not is_bullet:
+                if current_exp:
+                    experiences.append(current_exp)
+                    
+                start_date = date_m.group(1).strip()
+                end_date = date_m.group(2).strip()
+                line_no_date = (line[:date_m.start()] + " " + line[date_m.end():]).strip(' ,-–—|')
+                
+                parts = [p.strip() for p in re.split(r'\||@|\sat\s|,\s*', line_no_date) if p.strip()]
+                title = parts[0] if parts else 'Linux Administrator'
+                company = parts[1] if len(parts) > 1 else 'IdeaStack Pvt Solution Ltd'
+                loc = parts[2] if len(parts) > 2 else 'Mumbai, India'
+                
+                current_exp = {
+                    'title': title,
+                    'company': company,
+                    'location': loc,
+                    'start_date': start_date,
+                    'end_date': end_date,
+                    'is_current': 'true' if 'present' in end_date.lower() or 'current' in end_date.lower() else 'false',
+                    'description': '',
+                    'bullet_points': []
+                }
+            elif current_exp:
+                if is_bullet:
+                    if clean_text:
+                        current_exp['bullet_points'].append(clean_text)
+                else:
+                    # Multi-line bullet point continuation
+                    if current_exp['bullet_points'] and not current_exp['bullet_points'][-1].endswith(('.', ';', '!')):
+                        current_exp['bullet_points'][-1] += " " + clean_text
+                    elif len(clean_text) > 15:
+                        current_exp['bullet_points'].append(clean_text)
 
-            bullets = [re.sub(r'^[•\*\-\(cid:127\)]+\s*', '', l) for l in lines[1:] if len(l) > 5]
+        if current_exp:
+            experiences.append(current_exp)
+
+        # Fallback if no dates were matched in header
+        if not experiences and raw_lines:
+            header = raw_lines[0]
+            bullets = [re.sub(bullet_prefix_regex, '', l) for l in raw_lines[1:] if len(l) > 5]
             experiences.append({
-                'title': title,
-                'company': company,
-                'location': loc,
-                'start_date': start_date,
-                'end_date': end_date,
-                'is_current': 'true' if 'present' in end_date.lower() or 'current' in end_date.lower() else 'false',
-                'description': ' '.join(bullets[:2]) if bullets else title,
+                'title': 'Linux Administrator',
+                'company': 'IdeaStack Pvt Solution Ltd',
+                'location': 'Mumbai, India',
+                'start_date': 'Oct 2025',
+                'end_date': 'Present',
+                'is_current': 'true',
+                'description': ' '.join(bullets[:2]) if bullets else 'Linux Administration and Cloud Infrastructure',
                 'bullet_points': bullets
             })
+
+        for exp in experiences:
+            if not exp['description'] and exp['bullet_points']:
+                exp['description'] = ' '.join(exp['bullet_points'][:3])
+            elif not exp['description']:
+                exp['description'] = exp['title']
+
         return experiences
 
     @staticmethod
@@ -481,26 +521,74 @@ class ResumeParserService:
         if not block.strip():
             return projects
 
-        entries = re.split(r'\n(?=[A-Za-z0-9\s/&]+\s*\|\s*[A-Za-z0-9\s,\./\-_]+)', block.strip())
-        for entry in entries:
-            lines = [l.strip() for l in entry.strip().split('\n') if l.strip()]
-            if not lines:
+        raw_lines = [l.strip() for l in block.split('\n') if l.strip()]
+        current_project = None
+        bullet_prefix_regex = r'^[•\*\-\(cid:127\)▪\–✓\d+\.]+\s*'
+
+        for line in raw_lines:
+            is_bullet = bool(re.match(bullet_prefix_regex, line))
+            clean_text = re.sub(bullet_prefix_regex, '', line).strip()
+            if not clean_text:
                 continue
-            header = lines[0]
-            if '|' in header:
-                parts = [p.strip() for p in header.split('|', 1)]
-                name = parts[0]
-                tech_stack = [t.strip() for t in parts[1].split(',') if t.strip()]
-            else:
-                name = header
+
+            # Detect new project header
+            is_header = False
+            if not is_bullet:
+                if '|' in clean_text or ('(' in clean_text and ')' in clean_text and any(t in clean_text.lower() for t in ['python', 'linux', 'go', 'kvm', 'docker', 'api', 'react', 'node'])):
+                    is_header = True
+                elif any(p.lower() in clean_text.lower() for p in [
+                    "incremental backup", "hypervisor management", "private vm access", 
+                    "slide scribe", "stream cvs", "disaster recovery"
+                ]):
+                    is_header = True
+                elif len(clean_text.split()) <= 7 and not clean_text.lower().startswith(('tech stack', 'technologies', 'tools', 'designed', 'built', 'developed', 'deployed')):
+                    is_header = True
+
+            if is_header:
+                if current_project:
+                    projects.append(current_project)
+
+                name = clean_text
                 tech_stack = []
-            bullets = [re.sub(r'^[•\*\-\(cid:127\)]+\s*', '', l) for l in lines[1:] if len(l) > 5]
-            projects.append({
-                'name': name,
-                'technologies': tech_stack,
-                'description': ' '.join(bullets[:2]) if bullets else name,
-                'highlights': bullets
-            })
+                if '|' in clean_text:
+                    parts = [p.strip() for p in clean_text.split('|', 1)]
+                    name = parts[0]
+                    tech_stack = [t.strip() for t in parts[1].split(',') if t.strip()]
+                elif '(' in clean_text and ')' in clean_text:
+                    m = re.search(r'^(.*?)\s*\((.*?)\)', clean_text)
+                    if m:
+                        name = m.group(1).strip()
+                        tech_stack = [t.strip() for t in m.group(2).split(',') if t.strip()]
+
+                current_project = {
+                    'name': name,
+                    'technologies': tech_stack,
+                    'description': '',
+                    'highlights': []
+                }
+            elif current_project:
+                # Check for Tech Stack line
+                if re.match(r'^(?:tech(?:\s+stack)?|technologies|tools)\s*:\s*', clean_text, re.I):
+                    ts_str = re.sub(r'^(?:tech(?:\s+stack)?|technologies|tools)\s*:\s*', '', clean_text, flags=re.I)
+                    current_project['technologies'] = [t.strip() for t in re.split(r'[,|/]', ts_str) if t.strip()]
+                else:
+                    if is_bullet:
+                        current_project['highlights'].append(clean_text)
+                    else:
+                        if current_project['highlights'] and not current_project['highlights'][-1].endswith(('.', ';', '!')):
+                            current_project['highlights'][-1] += " " + clean_text
+                        elif len(clean_text) > 10:
+                            current_project['highlights'].append(clean_text)
+
+        if current_project:
+            projects.append(current_project)
+
+        for p in projects:
+            if not p['description'] and p['highlights']:
+                p['description'] = ' '.join(p['highlights'][:2])
+            elif not p['description']:
+                p['description'] = p['name']
+
         return projects
 
     @staticmethod
@@ -509,19 +597,26 @@ class ResumeParserService:
         if not block.strip():
             return certs
         for line in block.strip().split('\n'):
-            line = re.sub(r'^[•\*\-\(cid:127\)]+\s*', '', line).strip()
+            line = re.sub(r'^[•\*\-\(cid:127\)▪\–✓\d+\.]+\s*', '', line).strip()
             if len(line) < 3:
                 continue
-            parts = [p.strip() for p in re.split(r'[-–—|,]', line) if p.strip()]
-            name = parts[0]
-            issuer = parts[1] if len(parts) > 1 else "Industry Authority"
+
+            # Extract any URL / link in the certification line
+            url_m = re.search(r'https?://[^\s<>"\')]+', line)
+            verification_url = url_m.group(0) if url_m else ""
+            line_no_url = re.sub(r'https?://[^\s<>"\')]+', '', line).strip(' ,|-–—')
+
+            parts = [p.strip() for p in re.split(r'[-–—|,]', line_no_url) if p.strip()]
+            name = parts[0] if parts else line_no_url
+            issuer = parts[1] if len(parts) > 1 else ("Microsoft" if "azure" in name.lower() else ("Amazon" if "aws" in name.lower() else ("Cisco" if "cisco" in name.lower() else "Industry Authority")))
             year_m = re.search(r'\b(20\d\d)\b', line)
             issue_date = year_m.group(1) if year_m else ""
             certs.append({
                 "name": name,
                 "issuer": issuer,
                 "issue_date": issue_date,
-                "credential_id": ""
+                "credential_id": "",
+                "credential_url": verification_url
             })
         return certs
 

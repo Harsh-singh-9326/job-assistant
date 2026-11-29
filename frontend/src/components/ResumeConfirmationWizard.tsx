@@ -28,6 +28,7 @@ import {
   GraduationCap,
   Award,
   FolderGit2,
+  ExternalLink,
   X
 } from 'lucide-react';
 import { api, getUser, setUser } from '@/lib/api';
@@ -332,6 +333,31 @@ export default function ResumeConfirmationWizard({
 
   const handleRemoveEducation = (index: number) => {
     setEducations(prev => prev.filter((_, idx) => idx !== index));
+  };
+
+  // Certification handlers (Dedicated textboxes with verification URL)
+  const handleAddCertification = () => {
+    setCertifications(prev => [
+      {
+        name: 'AWS Certified Cloud Practitioner',
+        issuer: 'Amazon Web Services',
+        issue_date: '2025',
+        credential_url: ''
+      },
+      ...prev
+    ]);
+  };
+
+  const handleUpdateCertification = (index: number, field: string, val: string) => {
+    setCertifications(prev => {
+      const updated = [...prev];
+      updated[index] = { ...updated[index], [field]: val };
+      return updated;
+    });
+  };
+
+  const handleRemoveCertification = (index: number) => {
+    setCertifications(prev => prev.filter((_, idx) => idx !== index));
   };
 
   // Experience handlers (Dedicated textboxes)
@@ -1182,7 +1208,7 @@ export default function ResumeConfirmationWizard({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 text-xs">
                       <div>
-                        <label className="block text-slate-400 font-semibold mb-0.5">Degree / Certification</label>
+                        <label className="block text-slate-400 font-semibold mb-0.5">Degree / Qualification</label>
                         <input
                           type="text"
                           value={edu.degree || ''}
@@ -1229,12 +1255,106 @@ export default function ResumeConfirmationWizard({
               </div>
             </div>
 
-            {/* Step 7: Target Roles & Compensation */}
+            {/* Step 7: Professional Certifications (SEPARATE TEXTBOXES WITH VERIFICATION LINK) */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl space-y-4">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+                <div className="flex items-center gap-2">
+                  <Award className="w-5 h-5 text-amber-400" />
+                  <h2 className="text-base sm:text-lg font-bold text-white">
+                    Step 7: Professional Certifications ({certifications.length} Credentials)
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddCertification}
+                  className="px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold hover:bg-amber-500/30 flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>+ Add Certification</span>
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                {certifications.map((cert, cIdx) => (
+                  <div key={cIdx} className="p-3.5 rounded-xl border border-slate-800 bg-slate-950 space-y-2.5">
+                    <div className="flex justify-between items-center border-b border-slate-800/80 pb-1.5">
+                      <span className="text-xs font-bold text-amber-400">Certification #{cIdx + 1}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCertification(cIdx)}
+                        className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5 text-xs">
+                      <div className="md:col-span-2">
+                        <label className="block text-slate-400 font-semibold mb-0.5">Certification Name</label>
+                        <input
+                          type="text"
+                          value={cert.name || ''}
+                          onChange={(e) => handleUpdateCertification(cIdx, 'name', e.target.value)}
+                          placeholder="e.g. AWS Certified Cloud Practitioner / Azure AI Fundamentals"
+                          className="w-full p-2 bg-slate-900 rounded-lg border border-slate-700 text-white font-bold text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-400 font-semibold mb-0.5">Issuing Organization</label>
+                        <input
+                          type="text"
+                          value={cert.issuer || ''}
+                          onChange={(e) => handleUpdateCertification(cIdx, 'issuer', e.target.value)}
+                          placeholder="e.g. Amazon Web Services / Microsoft"
+                          className="w-full p-2 bg-slate-900 rounded-lg border border-slate-700 text-white text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-400 font-semibold mb-0.5">Issue Date / Year</label>
+                        <input
+                          type="text"
+                          value={cert.issue_date || ''}
+                          onChange={(e) => handleUpdateCertification(cIdx, 'issue_date', e.target.value)}
+                          placeholder="e.g. 2025"
+                          className="w-full p-2 bg-slate-900 rounded-lg border border-slate-700 text-white text-xs"
+                        />
+                      </div>
+                      <div className="md:col-span-4">
+                        <div className="flex justify-between items-center mb-0.5">
+                          <label className="block text-slate-400 font-semibold">Credential / Verification Link</label>
+                          {cert.credential_url && (
+                            <a
+                              href={cert.credential_url.startsWith('http') ? cert.credential_url : `https://${cert.credential_url}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-amber-400 hover:underline text-[11px] flex items-center gap-1 font-mono"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              <span>Test Certificate Link</span>
+                            </a>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          value={cert.credential_url || ''}
+                          onChange={(e) => handleUpdateCertification(cIdx, 'credential_url', e.target.value)}
+                          placeholder="e.g. https://www.credly.com/badges/... or verification URL"
+                          className="w-full p-2 bg-slate-900 rounded-lg border border-slate-700 text-white text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Step 8: Target Roles & Compensation */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl space-y-4">
               <div className="flex items-center gap-2 pb-2 border-b border-slate-800">
                 <IndianRupee className="w-5 h-5 text-emerald-400" />
                 <h2 className="text-base sm:text-lg font-bold text-white">
-                  Step 7: Target Roles & Expected Compensation (INR)
+                  Step 8: Target Roles & Expected Compensation (INR)
                 </h2>
               </div>
 

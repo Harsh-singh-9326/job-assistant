@@ -47,6 +47,7 @@ export default function ResumePage() {
   const [skills, setSkills] = useState<any[]>([]);
   const [experiences, setExperiences] = useState<any[]>([]);
   const [educations, setEducations] = useState<any[]>([]);
+  const [certifications, setCertifications] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
   const [targetRoles, setTargetRoles] = useState<string[]>([]);
 
@@ -73,6 +74,7 @@ export default function ResumePage() {
       setSkills(pRes.skills || []);
       setExperiences(pRes.experiences || []);
       setEducations(pRes.educations || []);
+      setCertifications(pRes.certifications || []);
       setProjects(pRes.projects || []);
       setTargetRoles(pRes.target_roles || []);
     } catch (e: any) {
@@ -120,6 +122,7 @@ export default function ResumePage() {
         skills,
         experiences,
         educations,
+        certifications,
         projects
       });
       setStatusMessage('All changes saved successfully!');
@@ -288,6 +291,27 @@ export default function ResumePage() {
 
   const handleDeleteEducation = (index: number) => {
     setEducations(educations.filter((_, idx) => idx !== index));
+  };
+
+  // --- Certification Handlers (Individual Textboxes with Verification Link) ---
+  const handleAddCertification = () => {
+    const newCert = {
+      name: 'AWS Certified Cloud Practitioner',
+      issuer: 'Amazon Web Services',
+      issue_date: '2025',
+      credential_url: ''
+    };
+    setCertifications([...certifications, newCert]);
+  };
+
+  const handleUpdateCertification = (index: number, field: string, value: string) => {
+    const updated = [...certifications];
+    updated[index] = { ...updated[index], [field]: value };
+    setCertifications(updated);
+  };
+
+  const handleDeleteCertification = (index: number) => {
+    setCertifications(certifications.filter((_, idx) => idx !== index));
   };
 
   const skillCategories = [
@@ -907,7 +931,7 @@ export default function ResumePage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                 <div className="md:col-span-2">
-                  <label className="font-bold text-slate-700 block mb-1">Degree / Certification</label>
+                  <label className="font-bold text-slate-700 block mb-1">Degree / Qualification</label>
                   <input
                     type="text"
                     value={edu.degree || ''}
@@ -947,6 +971,106 @@ export default function ResumePage() {
                     onChange={(e) => handleUpdateEducation(eduIdx, 'end_year', e.target.value)}
                     placeholder="e.g. 2026"
                     className="w-full p-2 bg-white rounded-lg border border-slate-200 text-slate-700"
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* SECTION 6: PROFESSIONAL CERTIFICATIONS (SEPARATE TEXTBOXES & VERIFICATION LINK) */}
+      <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-sm space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+              <Award className="w-4 h-4 text-amber-600" />
+              6. Professional Certifications ({certifications.length} Credentials)
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              Each certification has separate text boxes for Name, Issuing Authority, Year, and Credential / Verification Link.
+            </p>
+          </div>
+          <button
+            onClick={handleAddCertification}
+            className="px-4 py-2 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 text-xs font-bold hover:bg-amber-100 flex items-center gap-1.5"
+          >
+            <Plus className="w-4 h-4" />
+            <span>+ Add Certification</span>
+          </button>
+        </div>
+
+        <div className="space-y-4">
+          {certifications.map((cert, certIdx) => (
+            <div key={certIdx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3">
+              <div className="flex justify-between items-center border-b border-slate-200/60 pb-2">
+                <span className="text-xs font-bold text-amber-700 bg-amber-100/70 px-2.5 py-0.5 rounded-md">
+                  Credential #{certIdx + 1}
+                </span>
+                <button
+                  onClick={() => handleDeleteCertification(certIdx)}
+                  className="text-slate-400 hover:text-red-600 hover:bg-red-50 px-2 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Remove Certification</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                <div className="md:col-span-2">
+                  <label className="font-bold text-slate-700 block mb-1">Certification Title</label>
+                  <input
+                    type="text"
+                    value={cert.name || ''}
+                    onChange={(e) => handleUpdateCertification(certIdx, 'name', e.target.value)}
+                    placeholder="e.g. AWS Cloud Practitioner / Microsoft Azure AI Fundamentals"
+                    className="w-full p-2 bg-white rounded-lg border border-slate-200 font-semibold text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Issuing Authority</label>
+                  <input
+                    type="text"
+                    value={cert.issuer || ''}
+                    onChange={(e) => handleUpdateCertification(certIdx, 'issuer', e.target.value)}
+                    placeholder="e.g. Amazon Web Services / Microsoft"
+                    className="w-full p-2 bg-white rounded-lg border border-slate-200 text-slate-800"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Issue Year / Date</label>
+                  <input
+                    type="text"
+                    value={cert.issue_date || ''}
+                    onChange={(e) => handleUpdateCertification(certIdx, 'issue_date', e.target.value)}
+                    placeholder="e.g. 2025"
+                    className="w-full p-2 bg-white rounded-lg border border-slate-200 text-slate-700"
+                  />
+                </div>
+
+                <div className="md:col-span-4">
+                  <div className="flex justify-between items-center mb-1">
+                    <label className="font-bold text-slate-700">Verification URL / Credential Link</label>
+                    {cert.credential_url && (
+                      <a
+                        href={cert.credential_url.startsWith('http') ? cert.credential_url : `https://${cert.credential_url}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-amber-600 hover:underline text-[11px] flex items-center gap-1 font-semibold"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Test Certificate Link</span>
+                      </a>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={cert.credential_url || ''}
+                    onChange={(e) => handleUpdateCertification(certIdx, 'credential_url', e.target.value)}
+                    placeholder="e.g. https://www.credly.com/badges/... or verification URL"
+                    className="w-full p-2 bg-white rounded-lg border border-slate-200 text-slate-700 font-mono text-xs"
                   />
                 </div>
               </div>

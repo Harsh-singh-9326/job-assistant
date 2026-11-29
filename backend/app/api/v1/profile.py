@@ -508,7 +508,8 @@ async def update_profile(
                     name=str(cert.get("name")),
                     issuer=str(cert.get("issuer", "Authority")),
                     issue_date=cert.get("issue_date"),
-                    credential_id=cert.get("credential_id")
+                    credential_id=cert.get("credential_id") or "",
+                    credential_url=cert.get("credential_url") or cert.get("verification_url") or cert.get("url") or ""
                 ))
         
     await db.commit()
