@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Job & Founder Outreach Assistant | Harsh Singh</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+    body {
+      font-family: 'Plus+Jakarta Sans', sans-serif;
+      background: #090d16;
+      color: #f1f5f9;
+    }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: #090d16; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 4px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-40 px-6 py-4 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-500/20">
+        <i class="fa-solid fa-paper-plane text-white text-lg"></i>
+      </div>
+      <div>
+        <h1 class="font-extrabold text-base text-white leading-tight flex items-center gap-2">
+          Outreach Assistant <span class="text-xs bg-sky-500/20 text-sky-400 border border-sky-500/30 px-2 py-0.5 rounded-full font-mono">Personal Engine</span>
+        </h1>
+        <p class="text-xs text-slate-400">Candidate: Harsh Singh (Linux & DevOps) • 100% Human Approval Gate</p>
+      </div>
+    </div>
+
+    <!-- Quick Stats -->
+    <div class="flex items-center gap-3 text-xs">
+      <div class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300">
+        <span>Awaiting Approval: </span><b id="count-pending" class="text-amber-400 font-mono">0</b>
+      </div>
+      <div class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300">
+        <span>Approved / Drafted: </span><b id="count-approved" class="text-emerald-400 font-mono">0</b>
+      </div>
+      <button onclick="openResumeUploadModal()" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold flex items-center gap-1.5 transition">
+        <i class="fa-solid fa-cloud-arrow-up"></i>
+        <span>Upload Resume (PDF/DOCX)</span>
+      </button>
+      <button onclick="triggerAutoHarvest()" id="btn-harvest" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5 shadow-lg shadow-emerald-600/30 transition">
+        <i class="fa-solid fa-bolt-lightning text-amber-300"></i>
+        <span>Auto-Harvest Live Stream (LinkedIn & Tech Boards)</span>
+      </button>
+      <button onclick="triggerBatchSend()" class="px-3 py-1.5 rounded-lg bg-purple-600/40 hover:bg-purple-600/70 text-purple-200 border border-purple-500/40 font-semibold flex items-center gap-1.5 transition">
+        <i class="fa-solid fa-paper-plane"></i>
+        <span>Batch Send via SMTP (Default)</span>
+      </button>
+      <button onclick="loadStartupSignals()" class="px-3 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/40 font-semibold flex items-center gap-1.5 transition">
+        <i class="fa-solid fa-rocket"></i>
+        <span>Startup Signals</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Body -->
+  <main class="flex-1 max-w-5xl w-full mx-auto p-6 space-y-6">
+
+    <!-- Ingestion Paste Box -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
+      <div class="flex justify-between items-center mb-2">
+        <h2 class="text-sm font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-clipboard text-sky-400"></i> Ingest New Recruitment Post
+        </h2>
+        <span class="text-[11px] text-slate-400">Paste text OR share ANY job URL (LinkedIn, Greenhouse, Lever, etc.)</span>
+      </div>
+
+      <textarea id="paste-input" rows="3" class="w-full bg-slate-950 border border-slate-800 focus:border-sky-500 rounded-xl p-3 text-xs text-slate-200 placeholder-slate-600 focus:outline-none leading-relaxed font-mono" placeholder="Paste full post text OR share any job link (e.g. 'https://job-boards.greenhouse.io/canonical/jobs/6448444' or LinkedIn job link). The agent automatically scrapes and tailors!"></textarea>
+
+      <div class="flex justify-between items-center mt-3">
+        <div class="text-[11px] text-slate-500 flex items-center gap-1.5">
+          <i class="fa-solid fa-wand-magic-sparkles text-sky-400"></i>
+          <span>Auto-scraper active: Web pages, LinkedIn public URLs, obfuscated emails all supported.</span>
+        </div>
+        <button onclick="handleIngest()" id="btn-ingest" class="px-5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-sky-600/30 flex items-center gap-2 transition">
+          <i class="fa-solid fa-bolt"></i>
+          <span>Analyze Post & Tailor Resume</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Filter Tabs -->
+    <div class="flex justify-between items-center border-b border-slate-800 pb-2">
+      <div class="flex gap-2 text-xs font-semibold">
+        <button onclick="filterStatus('AWAITING_APPROVAL')" id="tab-awaiting" class="px-3.5 py-1.5 rounded-lg bg-sky-600 text-white">Awaiting Approval</button>
+        <button onclick="filterStatus('APPROVED')" id="tab-approved" class="px-3.5 py-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white">Drafted / Sent</button>
+        <button onclick="filterStatus('MANUAL_SAVED')" id="tab-manual" class="px-3.5 py-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white">Manual Links</button>
+        <button onclick="filterStatus('SKIPPED')" id="tab-skipped" class="px-3.5 py-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white">Skipped</button>
+      </div>
+      <button onclick="loadJobs()" class="text-xs text-slate-400 hover:text-white flex items-center gap-1">
+        <i class="fa-solid fa-arrows-rotate"></i> Refresh
+      </button>
+    </div>
+
+    <!-- Jobs Cards Container -->
+    <div id="jobs-container" class="space-y-5">
+      <!-- Injected dynamically -->
+    </div>
+
+  </main>
+
+  <!-- MODAL: Resume Upload Dropzone -->
+  <div id="resume-modal" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 shadow-2xl">
+      <div class="flex justify-between items-center mb-4">
+        <div>
+          <h3 class="text-base font-bold text-white flex items-center gap-2">
+            <i class="fa-solid fa-cloud-arrow-up text-sky-400"></i> Upload Candidate Resume
+          </h3>
+          <p class="text-xs text-slate-400 mt-0.5">Extracts contact info, links, and all 40+ technical skills</p>
+        </div>
+        <button onclick="closeResumeUploadModal()" class="text-slate-400 hover:text-white text-lg">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- Dropzone -->
+      <div id="dropzone" onclick="document.getElementById('dash-resume-input').click()" class="border-2 border-dashed border-slate-700 hover:border-sky-500 rounded-2xl p-8 flex flex-col items-center justify-center text-center cursor-pointer bg-slate-800/40 hover:bg-slate-800/70 transition">
+        <input type="file" id="dash-resume-input" accept=".pdf,.docx,.txt" class="hidden" onclick="this.value=null;" onchange="handleResumeFile(this.files)">
+        <div class="w-14 h-14 rounded-full bg-sky-500/10 text-sky-400 flex items-center justify-center text-2xl mb-3">
+          <i class="fa-solid fa-file-arrow-up"></i>
+        </div>
+        <span class="font-bold text-sm text-white">Click or drag & drop resume PDF/DOCX</span>
+        <span class="text-xs text-slate-400 mt-1">Supports PDF, DOCX, or TXT</span>
+      </div>
+
+      <div id="dash-upload-status" class="mt-4 text-xs text-center text-slate-400 hidden">
+        <i class="fa-solid fa-circle-notch fa-spin mr-1 text-sky-400"></i> Parsing PDF layout, hyperlinks, and skills...
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let allJobs = [];
+    let currentFilter = 'AWAITING_APPROVAL';
+
+    async function loadJobs() {
+      const container = document.getElementById('jobs-container');
+      container.innerHTML = '<div class="text-center py-10 text-slate-500 text-xs"><i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Loading jobs...</div>';
+      try {
+        const res = await fetch('/api/jobs');
+        const data = await res.json();
+        allJobs = data.jobs || [];
+        updateCounts();
+        renderFilteredJobs();
+      } catch (e) {
+        container.innerHTML = '<div class="text-center py-10 text-red-400 text-xs">Error loading jobs.</div>';
+      }
+    }
+
+    function updateCounts() {
+      const pending = allJobs.filter(j => j.status === 'AWAITING_APPROVAL').length;
+      const approved = allJobs.filter(j => j.status === 'APPROVED').length;
+      document.getElementById('count-pending').innerText = pending;
+      document.getElementById('count-approved').innerText = approved;
+    }
+
+    function filterStatus(status) {
+      currentFilter = status;
+      ['awaiting', 'approved', 'manual', 'skipped'].forEach(s => {
+        const btn = document.getElementById(`tab-${s}`);
+        if ((s === 'awaiting' && status === 'AWAITING_APPROVAL') ||
+            (s === 'approved' && status === 'APPROVED') ||
+            (s === 'manual' && status === 'MANUAL_SAVED') ||
+            (s === 'skipped' && status === 'SKIPPED')) {
+          btn.className = 'px-3.5 py-1.5 rounded-lg bg-sky-600 text-white';
+        } else {
+          btn.className = 'px-3.5 py-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white';
+        }
+      });
+      renderFilteredJobs();
+    }
+
+    function renderFilteredJobs() {
+      const container = document.getElementById('jobs-container');
+      const filtered = allJobs.filter(j => {
+        if (currentFilter === 'MANUAL_SAVED') {
+          return j.application && j.application.method === 'MANUAL_LINK' && j.status !== 'SKIPPED';
+        }
+        return j.status === currentFilter;
+      });
+
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center text-slate-500 text-xs">
+          No jobs found under "${currentFilter.replace('_', ' ')}". Paste a post above to begin.
+        </div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(j => renderJobCard(j)).join('');
+    }
+
+    function renderJobCard(job) {
+      const app = job.application || {};
+      const emails = job.contacts.filter(c => c.type === 'EMAIL');
+      const links = job.contacts.filter(c => c.type === 'LINK');
+      const isApproved = job.status === 'APPROVED';
+
+      return `
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg space-y-4">
+          
+          <!-- Card Header -->
+          <div class="flex justify-between items-start gap-4">
+            <div>
+              <div class="flex items-center gap-2 mb-1 flex-wrap">
+                <span class="text-xs uppercase font-extrabold text-sky-400 tracking-wider">${job.company}</span>
+                <span class="text-[10px] bg-slate-800 border border-slate-700 px-2 py-0.5 rounded text-slate-300">${job.work_mode}</span>
+                <span class="text-[10px] text-slate-500">${job.created_at}</span>
+              </div>
+              <h3 class="text-base font-extrabold text-white">${job.title}</h3>
+              <div class="text-xs text-slate-400 mt-0.5"><i class="fa-solid fa-location-dot text-slate-500 mr-1"></i>${job.location}</div>
+            </div>
+
+            <!-- Fit Score -->
+            <div class="flex flex-col items-end">
+              <div class="px-3 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono font-bold text-xs">
+                ${job.fit_score}% FIT
+              </div>
+              <span class="text-[10px] text-slate-500 mt-1">Harsh's Profile Match</span>
+            </div>
+          </div>
+
+          <!-- Date Warning Gate -->
+          ${job.is_older_than_14d ? `
+            <div class="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-300 text-xs flex items-center gap-2">
+              <i class="fa-solid fa-triangle-exclamation text-amber-400 text-sm"></i>
+              <span><strong>Warning:</strong> This post is older than 14 days. Review carefully before sending.</span>
+            </div>
+          ` : ''}
+
+          <!-- 30-Day Collision Warning -->
+          ${job.has_emailed_recently ? `
+            <div class="p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-300 text-xs flex items-center gap-2">
+              <i class="fa-solid fa-hand text-red-400 text-sm"></i>
+              <span><strong>Anti-Collision Guard:</strong> You have emailed this company/recipient within the last 30 days!</span>
+            </div>
+          ` : ''}
+
+          <!-- Contacts Extracted -->
+          <div class="flex gap-2 flex-wrap text-xs">
+            ${emails.map(e => `
+              <span class="px-2.5 py-1 bg-slate-800 border border-slate-700 rounded-lg text-sky-300 font-mono flex items-center gap-1.5">
+                <i class="fa-solid fa-envelope text-sky-400"></i> ${e.value} ${e.is_founder ? '<span class="text-[9px] bg-indigo-500/30 text-indigo-300 px-1 rounded">Founder</span>' : ''}
+              </span>
+            `).join('')}
+            ${links.map(l => `
+              <a href="${l.value}" target="_blank" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-emerald-300 font-mono flex items-center gap-1.5 truncate max-w-xs">
+                <i class="fa-solid fa-arrow-up-right-from-square text-emerald-400"></i> ${l.value}
+              </a>
+            `).join('')}
+          </div>
+
+          <!-- Tailored Draft Box (If Email Route) -->
+          ${app.method === 'EMAIL' ? `
+            <div class="bg-slate-950 border border-slate-800/80 rounded-xl p-4 space-y-3">
+              <div class="flex justify-between items-center text-xs">
+                <span class="font-bold text-slate-300 flex items-center gap-1.5">
+                  <i class="fa-solid fa-pen-nib text-sky-400"></i> Tailored Email Draft
+                </span>
+                <!-- Tailored PDF Attachment Preview -->
+                <a href="/api/resume/${app.id}" target="_blank" class="text-[11px] text-emerald-400 hover:underline flex items-center gap-1 font-mono">
+                  <i class="fa-solid fa-file-pdf"></i>
+                  <span>${app.resume_filename} (1-Page A4)</span>
+                </a>
+              </div>
+
+              <!-- Subject -->
+              <div>
+                <label class="block text-[10px] uppercase font-bold text-slate-500 mb-1">Subject</label>
+                <input type="text" id="subject-${job.id}" value="${app.subject}" class="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500 font-mono">
+              </div>
+
+              <!-- Body -->
+              <div>
+                <label class="block text-[10px] uppercase font-bold text-slate-500 mb-1">Email Body (Harsh's Voice)</label>
+                <textarea id="body-${job.id}" rows="6" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-3 text-xs text-slate-200 focus:outline-none focus:border-sky-500 leading-relaxed font-mono">${app.body_text}</textarea>
+              </div>
+            </div>
+          ` : `
+            <div class="p-4 bg-slate-950 border border-slate-800 rounded-xl flex justify-between items-center text-xs">
+              <div>
+                <span class="font-bold text-slate-300">Manual Apply Route:</span>
+                <p class="text-slate-400 text-[11px] mt-0.5">Direct career link found. Apply on portal with tailored resume.</p>
+              </div>
+              <a href="/api/resume/${app.id}" target="_blank" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 rounded-lg font-semibold flex items-center gap-1.5 text-xs">
+                <i class="fa-solid fa-file-pdf"></i> Download Tailored PDF
+              </a>
+            </div>
+          `}
+
+          <!-- Footer Actions (The Mandatory Human Gate) -->
+          <div class="pt-2 flex justify-between items-center text-xs border-t border-slate-800/80">
+            <button onclick="skipJob('${job.id}')" class="px-3 py-1.5 text-slate-500 hover:text-red-400 font-semibold">
+              Skip / Archive
+            </button>
+
+            <div class="flex gap-2 flex-wrap items-center">
+              ${app.method === 'EMAIL' && !isApproved ? `
+                <button onclick="saveEdits('${job.id}')" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold border border-slate-700 text-xs">
+                  Save Changes
+                </button>
+                <!-- Option 2: DEFAULT / PRIMARY -->
+                <button onclick="executePrimarySend('${job.id}')" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold shadow-lg shadow-emerald-600/30 flex items-center gap-2 text-xs transition">
+                  <i class="fa-solid fa-paper-plane"></i>
+                  <span>Send via SMTP (Default • PDF Attached)</span>
+                </button>
+                <!-- Option 1: BACKUP / FALLBACK -->
+                ${app.gmail_compose_url ? `
+                  <a href="${app.gmail_compose_url}" target="_blank" onclick="approveJobSilently('${job.id}')" class="px-3.5 py-2 bg-red-600/20 hover:bg-red-600/30 text-red-300 border border-red-500/30 rounded-xl font-bold flex items-center gap-1.5 text-xs transition">
+                    <i class="fa-brands fa-google"></i> Gmail Web (Backup)
+                  </a>
+                ` : ''}
+              ` : ''}
+
+              ${isApproved ? `
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="px-3 py-1.5 ${job.status === 'SENT' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-sky-500/20 text-sky-400 border border-sky-500/30'} rounded-lg font-bold flex items-center gap-1.5 text-xs">
+                    <i class="fa-solid ${job.status === 'SENT' ? 'fa-circle-check' : 'fa-envelope-circle-check'}"></i> 
+                    ${job.status === 'SENT' ? 'Dispatched via SMTP (PDF Sent)' : 'Approved Draft'}
+                  </span>
+                  <!-- Resend via SMTP (Default) -->
+                  <button onclick="executePrimarySend('${job.id}')" class="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xl font-bold flex items-center gap-1.5 text-xs transition">
+                    <i class="fa-solid fa-paper-plane"></i> Send via SMTP (Default)
+                  </button>
+                  <!-- Backup Gmail Compose -->
+                  ${app.gmail_compose_url ? `
+                    <a href="${app.gmail_compose_url}" target="_blank" class="px-3.5 py-1.5 bg-red-600 hover:bg-red-500 text-white rounded-xl font-bold flex items-center gap-1.5 text-xs transition">
+                      <i class="fa-brands fa-google"></i> Gmail Web (Backup)
+                    </a>
+                  ` : ''}
+                  <button onclick="copyEmailContent('${job.id}')" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold border border-slate-700 flex items-center gap-1 text-xs">
+                    <i class="fa-solid fa-copy"></i> Copy Text
+                  </button>
+                  ${app.mailto_link ? `
+                    <a href="${app.mailto_link}" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold border border-slate-700 flex items-center gap-1.5 text-xs">
+                      <i class="fa-solid fa-envelope"></i> Default Mail Client
+                    </a>
+                  ` : ''}
+                </div>
+              ` : ''}
+            </div>
+          </div>
+
+        </div>
+      `;
+    }
+
+    async function handleIngest() {
+      const text = document.getElementById('paste-input').value.trim();
+      if (!text) return alert('Please paste recruitment post text first.');
+      const btn = document.getElementById('btn-ingest');
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Analyzing...';
+
+      try {
+        const res = await fetch('/api/ingest', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({raw_text: text, source_type: 'paste'})
+        });
+        const data = await res.json();
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-bolt"></i> Analyze Post & Tailor Resume';
+
+        if (data.status === 'success') {
+          document.getElementById('paste-input').value = '';
+          currentFilter = 'AWAITING_APPROVAL';
+          loadJobs();
+        } else {
+          alert(data.message || data.detail);
+        }
+      } catch (e) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-bolt"></i> Analyze Post & Tailor Resume';
+        alert('Ingest error: ' + e.message);
+      }
+    }
+
+    async function approveJobSilently(jobId) {
+      try {
+        await fetch(`/api/approve/${jobId}`, {method: 'POST'});
+        setTimeout(loadJobs, 1000);
+      } catch (e) {}
+    }
+
+    async function approveJob(jobId) {
+      if (!confirm('Explicit Approval Check: Are you sure you want to approve this application and create the draft?')) return;
+      try {
+        const res = await fetch(`/api/approve/${jobId}`, {method: 'POST'});
+        const data = await res.json();
+        if (data.status === 'ok') {
+          if (data.gmail_compose_url && confirm(`${data.message}\nFollow-up scheduled for ${data.follow_up_due}.\n\nWould you like to open the Gmail compose window now?`)) {
+            window.open(data.gmail_compose_url, '_blank');
+          }
+          loadJobs();
+        } else {
+          alert(data.detail || data.message);
+        }
+      } catch (e) {
+        alert('Approve error: ' + e.message);
+      }
+    }
+
+    async function saveEdits(jobId) {
+      const subject = document.getElementById(`subject-${jobId}`).value;
+      const body_text = document.getElementById(`body-${jobId}`).value;
+      const res = await fetch(`/api/edit/${jobId}`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({subject, body_text})
+      });
+      const data = await res.json();
+      alert(data.message);
+      loadJobs();
+    }
+
+    async function executePrimarySend(jobId) {
+      // 1. Silent approval sync
+      try {
+        await fetch(`/api/approve/${jobId}`, {method: 'POST'});
+      } catch (e) {}
+
+      // 2. Check for App Password
+      let pwd = localStorage.getItem('harsh_smtp_pwd') || '';
+      if (!pwd) {
+        pwd = prompt('Default Option (SMTP Send):\nEnter your 16-character Google App Password for Harshs9326@gmail.com to send directly with PDF attached.\n\n(Or click Cancel to use Gmail Web Compose backup):');
+        if (!pwd) {
+          fallbackToGmailWeb(jobId);
+          return;
+        }
+        localStorage.setItem('harsh_smtp_pwd', pwd.trim());
+      }
+
+      // 3. Attempt direct SMTP dispatch
+      try {
+        const res = await fetch(`/api/send_email/${jobId}`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({smtp_password: pwd})
+        });
+        const data = await res.json();
+        if (data.status === 'ok') {
+          alert('🚀 Dispatched! ' + data.message + '\n\nThe email and tailored PDF resume have been sent and will appear in your Gmail "Sent" folder.');
+          loadJobs();
+        } else {
+          if (confirm('SMTP Error: ' + (data.message || data.detail) + '\n\nWould you like to open Gmail Web Compose as backup now?')) {
+            localStorage.removeItem('harsh_smtp_pwd');
+            fallbackToGmailWeb(jobId);
+          }
+        }
+      } catch (e) {
+        alert('Connection error: ' + e.message + '\nSwitching to Gmail Web Compose backup...');
+        fallbackToGmailWeb(jobId);
+      }
+    }
+
+    function fallbackToGmailWeb(jobId) {
+      const job = allJobs.find(j => j.id === jobId);
+      if (job && job.application && job.application.gmail_compose_url) {
+        window.open(job.application.gmail_compose_url, '_blank');
+      } else {
+        window.open('https://mail.google.com/mail/?view=cm&fs=1', '_blank');
+      }
+      loadJobs();
+    }
+
+    async function sendDirectSMTP(jobId) {
+      let pwd = localStorage.getItem('harsh_smtp_pwd') || '';
+      if (!pwd) {
+        pwd = prompt('Enter your 16-character Google App Password (or SMTP Password) for Harshs9326@gmail.com to send directly:');
+        if (!pwd) return;
+        localStorage.setItem('harsh_smtp_pwd', pwd);
+      }
+
+      try {
+        const res = await fetch(`/api/send_email/${jobId}`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({smtp_password: pwd})
+        });
+        const data = await res.json();
+        if (data.status === 'ok') {
+          alert('Success! ' + data.message);
+          loadJobs();
+        } else {
+          if (confirm('SMTP Error: ' + (data.message || data.detail) + '\n\nWould you like to reset your saved App Password and retry?')) {
+            localStorage.removeItem('harsh_smtp_pwd');
+          }
+        }
+      } catch (e) {
+        alert('Send error: ' + e.message);
+      }
+    }
+
+    function copyEmailContent(jobId) {
+      const subj = document.getElementById(`subject-${jobId}`) ? document.getElementById(`subject-${jobId}`).value : '';
+      const body = document.getElementById(`body-${jobId}`) ? document.getElementById(`body-${jobId}`).value : '';
+      const fullText = `Subject: ${subj}\n\n${body}`;
+      navigator.clipboard.writeText(fullText).then(() => {
+        alert('Copied Subject and Email Body to clipboard!');
+      }).catch(() => {
+        prompt('Copy email text below:', fullText);
+      });
+    }
+
+    async function skipJob(jobId) {
+      if (!confirm('Skip this opening? It will not be suggested again.')) return;
+      await fetch(`/api/skip/${jobId}`, {method: 'POST'});
+      loadJobs();
+    }
+
+    async function triggerAutoHarvest() {
+      const btn = document.getElementById('btn-harvest');
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Harvesting Live Streams...';
+
+      try {
+        const res = await fetch('/api/harvest', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({limit: 35, auto_send: false})
+        });
+        const data = await res.json();
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-bolt-lightning text-amber-300"></i> Auto-Harvest Live Stream (LinkedIn & Tech Boards)';
+        if (data.status === 'success') {
+          alert(`⚡ Harvester Complete!\n\n• Harvested: ${data.harvested_count} new real jobs\n• Resumes & Outreach Created: ${data.applications_created}\n• Duplicates Skipped: ${data.skipped_duplicates}`);
+          loadJobs();
+        } else {
+          alert('Harvesting error: ' + data.message);
+        }
+      } catch (e) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-bolt-lightning text-amber-300"></i> Auto-Harvest Live Stream';
+        alert('Error: ' + e.message);
+      }
+    }
+
+    async function triggerBatchSend() {
+      let pwd = localStorage.getItem('harsh_smtp_pwd') || '';
+      if (!pwd) {
+        pwd = prompt('Enter your 16-character Google App Password for Harshs9326@gmail.com for bulk SMTP delivery:');
+        if (!pwd) return;
+        localStorage.setItem('harsh_smtp_pwd', pwd.trim());
+      }
+
+      if (!confirm('Batch Delivery Confirmation:\nAre you sure you want to send outreach emails with tailored PDF resumes to all approved matches via SMTP?')) return;
+
+      try {
+        const res = await fetch('/api/batch_send', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({smtp_password: pwd, limit: 15})
+        });
+        const data = await res.json();
+        if (data.status === 'ok') {
+          alert(`🚀 Batch Delivery Complete!\n\n${data.message}`);
+          loadJobs();
+        } else {
+          alert('Batch error: ' + (data.message || data.detail));
+        }
+      } catch (e) {
+        alert('Batch send error: ' + e.message);
+      }
+    }
+
+    async function loadStartupSignals() {
+      const res = await fetch('/api/startup_signals', {method: 'POST'});
+      const data = await res.json();
+      alert(`Loaded ${data.loaded} fresh startup signals with founder contacts!`);
+      loadJobs();
+    }
+
+    function openResumeUploadModal() {
+      document.getElementById('resume-modal').classList.remove('hidden');
+    }
+
+    function closeResumeUploadModal() {
+      document.getElementById('resume-modal').classList.add('hidden');
+    }
+
+    async function handleResumeFile(files) {
+      if (!files || files.length === 0) return;
+      const file = files[0];
+      const formData = new FormData();
+      formData.append('resume', file);
+
+      const statusEl = document.getElementById('dash-upload-status');
+      statusEl.classList.remove('hidden');
+
+      try {
+        const res = await fetch('/api/upload_resume', {
+          method: 'POST',
+          body: formData
+        });
+        const data = await res.json();
+        statusEl.classList.add('hidden');
+        if (data.status === 'ok') {
+          closeResumeUploadModal();
+          alert(`Success! Parsed ${data.parsed.skills.length} skills, name: ${data.parsed.contact.name || 'Candidate'}, email: ${data.parsed.contact.email}`);
+        } else {
+          alert('Upload failed: ' + (data.message || 'Unknown error'));
+        }
+      } catch (e) {
+        statusEl.classList.add('hidden');
+        alert('Upload failed: ' + e.message);
+      }
+    }
+
+    function initDropzone() {
+      const dropzone = document.getElementById('dropzone');
+      if (!dropzone) return;
+
+      ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+        dropzone.addEventListener(eventName, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }, false);
+      });
+
+      dropzone.addEventListener('drop', (e) => {
+        const dt = e.dataTransfer;
+        const files = dt.files;
+        if (files && files.length > 0) {
+          handleResumeFile(files);
+        }
+      }, false);
+    }
+
+    // Startup
+    loadJobs();
+    initDropzone();
+  </script>
+</body>
+</html>
