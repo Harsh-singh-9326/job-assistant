@@ -14,6 +14,16 @@ from email_service import compose_application_email, send_smtp_email
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("telegram_bot")
 
+# Load .env file
+env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+if os.path.exists(env_path):
+    with open(env_path) as f:
+        for line in f:
+            line = line.strip()
+            if "=" in line and not line.startswith("#"):
+                k, v = line.split("=", 1)
+                os.environ[k.strip()] = v.strip().strip('"').strip("'")
+
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "").strip()
 TELEGRAM_API = f"https://api.telegram.org/bot{TOKEN}"
