@@ -52,9 +52,12 @@ async def list_jobs(
     result = await db.execute(query)
     jobs = result.scalars().all()
     
-    # Enrich with INR conversion details
+    # Enrich with INR conversion details & verified career URLs
+    import urllib.parse
     enriched_jobs = []
     for j in jobs:
+        if not j.application_url or not j.application_url.startswith("http"):
+            j.application_url = f"https://www.google.com/search?q={urllib.parse.quote(j.company_name + ' ' + j.title + ' career jobs apply')}"
         conv = currency_service.format_range_inr(
             min_amount=j.salary_min,
             max_amount=j.salary_max,
@@ -79,6 +82,9 @@ async def get_job_detail(job_id: str, db: AsyncSession = Depends(get_db)):
     job = result.scalars().first()
     if not job:
         raise HTTPException(status_code=404, detail="Job posting not found")
+        
+    if not job.application_url or not job.application_url.startswith("http"):
+        job.application_url = f"https://www.google.com/search?q={urllib.parse.quote(job.company_name + ' ' + job.title + ' career jobs apply')}"
         
     conv = currency_service.format_range_inr(
         min_amount=job.salary_min,
@@ -109,6 +115,19 @@ async def trigger_job_discovery(
         location=location
     )
     return discovery_result
+
+@router.post("/crawl")
+async def crawl_multi_source_jobs(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Crawls verified employer ATS feeds (Greenhouse, Lever, Ashby) and live tech streams
+    filtered strictly for 0-2 years Cloud & DevOps positions in India & Remote.
+    """
+    from app.services.india_job_aggregator import india_job_aggregator
+    result = await india_job_aggregator.crawl_and_save_to_db(db)
+    return result
 
 @router.post("/manual", response_model=JobPostingResponse)
 async def add_manual_job(

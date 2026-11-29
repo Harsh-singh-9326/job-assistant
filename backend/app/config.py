@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     SMTP_USER: Optional[str] = Field(default=None, env="SMTP_USER")
     SMTP_PASSWORD: Optional[str] = Field(default=None, env="SMTP_PASSWORD")
     
+    # Telegram Bot
+    TELEGRAM_BOT_TOKEN: str = Field(default="9284502369:AAGH8CN_FkscrTl0z-8pmy00H19HRjNxbDQ", env="TELEGRAM_BOT_TOKEN")
+    
     # Autonomous Agent Settings
     AUTO_DISCOVERY_INTERVAL_HOURS: int = 6
     MIN_MATCH_SCORE_TO_SHORTLIST: float = 70.0

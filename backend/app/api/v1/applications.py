@@ -51,6 +51,11 @@ async def list_applications(
     total = len(all_apps)
     start = (page - 1) * page_size
     paged = all_apps[start:start + page_size]
+
+    import urllib.parse
+    for app in paged:
+        if app.job and (not app.job.application_url or not app.job.application_url.startswith("http")):
+            app.job.application_url = f"https://www.google.com/search?q={urllib.parse.quote(app.job.company_name + ' ' + app.job.title + ' career jobs apply')}"
     
     return {
         "total": total,
@@ -76,6 +81,9 @@ async def get_application(
     app_record = (await db.execute(query)).scalars().first()
     if not app_record:
         raise HTTPException(status_code=404, detail="Application record not found")
+    if app_record.job and (not app_record.job.application_url or not app_record.job.application_url.startswith("http")):
+        import urllib.parse
+        app_record.job.application_url = f"https://www.google.com/search?q={urllib.parse.quote(app_record.job.company_name + ' ' + app_record.job.title + ' career jobs apply')}"
     return app_record
 
 @router.post("/prepare/{job_id}", response_model=ApplicationResponse)
@@ -193,6 +201,16 @@ async def approve_and_submit_application(
     if not app_record:
         raise HTTPException(status_code=404, detail="Application not found")
         
+    # Handle resume type selection (original vs AI-tailored)
+    resume_type = (payload.get("resume_type") if payload else None) or ("tailored" if app_record.tailored_resume_id else "original")
+    if resume_type == "original":
+        app_record.tailored_resume_id = None
+        submission_note = "Application authorized and submitted using Original Resume! Screening answers remembered for future applications."
+    else:
+        submission_note = "Application authorized and submitted using AI-Tailored ATS Resume! Screening answers remembered for future applications."
+    
+    app_record.notes = (app_record.notes or "") + f" | {submission_note}"
+
     # If edited answers were submitted during approval, persist them first
     if payload and "form_questions_answers" in payload:
         qa_list = payload["form_questions_answers"]

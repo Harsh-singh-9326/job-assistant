@@ -460,9 +460,13 @@ export const api = {
   },
 
   // LinkedIn Recruitment Posts & Direct Email Apply
-  async getLinkedInPosts(status?: string) {
+  async getLinkedInPosts(filters?: { status?: string; time_window?: string; location?: string; category?: string; min_score?: number }) {
     const query = new URLSearchParams();
-    if (status) query.set('status', status);
+    if (filters?.status) query.set('status', filters.status);
+    if (filters?.time_window) query.set('time_window', filters.time_window);
+    if (filters?.location) query.set('location', filters.location);
+    if (filters?.category) query.set('category', filters.category);
+    if (filters?.min_score !== undefined && filters?.min_score !== null) query.set('min_score', filters.min_score.toString());
     const res = await fetch(`${API_BASE}/linkedin-posts?${query.toString()}`, {
       headers: getHeaders(),
     });
@@ -490,6 +494,41 @@ export const api = {
       throw new Error(err.detail || 'Failed to dispatch email application');
     }
     return res.json();
+  },
+
+  async updateLinkedInEmail(postId: string, payload: { subject: string; body: string }) {
+    const res = await fetch(`${API_BASE}/linkedin-posts/${postId}/email`, {
+      method: 'PUT',
+      headers: getHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('Failed to update email draft');
+    return res.json();
+  },
+
+  async applyLinkedInPostLink(postId: string) {
+    const res = await fetch(`${API_BASE}/linkedin-posts/${postId}/apply-link`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to mark as applied via link');
+    return res.json();
+  },
+
+  async downloadLinkedInResume(postId: string, filename?: string) {
+    const res = await fetch(`${API_BASE}/linkedin-posts/${postId}/resume`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to download tailored resume');
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename || `Harsh_Singh_Resume.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    window.URL.revokeObjectURL(url);
+    a.remove();
   },
 
   async dismissLinkedInPost(postId: string) {
@@ -535,6 +574,175 @@ export const api = {
       body: JSON.stringify({ token, metadata, is_enabled: true }),
     });
     if (!res.ok) throw new Error('Failed to save integration');
+    return res.json();
+  },
+
+  // SMTP Setup, Verification & Testing
+  async getSMTPConfig() {
+    const res = await fetch(`${API_BASE}/smtp/config`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to load SMTP configuration');
+    return res.json();
+  },
+
+  async verifySMTP(payload: {
+    smtp_host: string;
+    smtp_port: number;
+    username: string;
+    password: string;
+    from_name?: string;
+    use_tls: boolean;
+    use_ssl: boolean;
+    test_recipient?: string;
+  }) {
+    const res = await fetch(`${API_BASE}/smtp/verify`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'SMTP Verification Failed' }));
+      throw new Error(err.detail || 'SMTP Verification Failed');
+    }
+    return res.json();
+  },
+
+  async saveSMTPConfig(payload: {
+    smtp_host: string;
+    smtp_port: number;
+    username: string;
+    password?: string;
+    from_name?: string;
+    use_tls: boolean;
+    use_ssl: boolean;
+    is_enabled: boolean;
+  }) {
+    const res = await fetch(`${API_BASE}/smtp/config`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to save SMTP configuration' }));
+      throw new Error(err.detail || 'Failed to save SMTP configuration');
+    }
+    return res.json();
+  },
+
+  // ATS Score Checker (85% Threshold Evaluation)
+  async checkAtsScore(payload: {
+    job_id?: string;
+    job_title?: string;
+    company_name?: string;
+    description?: string;
+    required_skills?: string[];
+  }) {
+    const res = await fetch(`${API_BASE}/resumes/ats-check`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'ATS Check failed' }));
+      throw new Error(err.detail || 'ATS Check failed');
+    }
+    return res.json();
+  },
+
+  // Telegram Bot Integration
+  async getTelegramStatus() {
+    const res = await fetch(`${API_BASE}/telegram/status`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to fetch Telegram status');
+    return res.json();
+  },
+
+  async generateTelegramCode() {
+    const res = await fetch(`${API_BASE}/telegram/code`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to generate Telegram code');
+    return res.json();
+  },
+
+  async disconnectTelegram() {
+    const res = await fetch(`${API_BASE}/telegram/disconnect`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to disconnect Telegram');
+    return res.json();
+  },
+
+  // Multi-source Job Crawler
+  async crawlJobs() {
+    const res = await fetch(`${API_BASE}/jobs/crawl`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Job crawler failed');
+    return res.json();
+  },
+
+  // Job Existence Verification & Application Filter
+  async getVerificationSummary() {
+    const res = await fetch(`${API_BASE}/verification/summary`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to load verification summary');
+    return res.json();
+  },
+
+  async getDiscoveredOpportunities(params: Record<string, any> = {}) {
+    const cleanParams: Record<string, string> = {};
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') {
+        cleanParams[k] = String(v);
+      }
+    });
+    const query = new URLSearchParams(cleanParams).toString();
+    const res = await fetch(`${API_BASE}/verification/opportunities${query ? `?${query}` : ''}`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to load opportunities');
+    return res.json();
+  },
+
+  async getOpportunityDetails(id: string) {
+    const res = await fetch(`${API_BASE}/verification/opportunities/${id}`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to load opportunity details');
+    return res.json();
+  },
+
+  async verifyOpportunity(id: string) {
+    const res = await fetch(`${API_BASE}/verification/opportunities/${id}/verify`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to run opportunity verification');
+    return res.json();
+  },
+
+  async findReplacementLink(id: string) {
+    const res = await fetch(`${API_BASE}/verification/opportunities/${id}/find-replacement-link`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to find replacement link');
+    return res.json();
+  },
+
+  async syncDiscoveredOpportunities() {
+    const res = await fetch(`${API_BASE}/verification/sync-discovered`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to sync discovered opportunities');
     return res.json();
   }
 };

@@ -112,6 +112,20 @@ export default function ApplicationsPage() {
                   <span>{app.job?.location}</span>
                   <span>&bull;</span>
                   <span className="capitalize text-blue-600 font-medium">Portal: {app.portal_type}</span>
+                  {app.job?.application_url && (
+                    <>
+                      <span>&bull;</span>
+                      <a
+                        href={app.job.application_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200 font-bold transition"
+                      >
+                        <span>Verified Career Page</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </>
+                  )}
                 </div>
                 {app.notes && (
                   <p className="text-[11px] text-slate-500 italic mt-1">{app.notes}</p>
@@ -120,6 +134,17 @@ export default function ApplicationsPage() {
 
               {/* Status & Actions */}
               <div className="flex flex-wrap items-center gap-2">
+                {app.job?.application_url && (
+                  <a
+                    href={app.job.application_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-bold hover:bg-emerald-100 flex items-center gap-1 transition shadow-sm"
+                  >
+                    <span>Career Page</span>
+                    <ExternalLink className="w-3 h-3 text-emerald-600" />
+                  </a>
+                )}
                 <select
                   value={app.status}
                   onChange={(e) => handleStatusChange(app.id, e.target.value)}

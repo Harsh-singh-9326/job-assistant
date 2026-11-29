@@ -15,6 +15,13 @@ from app.models.application import Application
 from app.models.recruiter import Recruiter, OutreachMessage
 from app.models.linkedin_post import LinkedInPost
 from app.models.audit import AuditLog, IntegrationConfig
+from app.models.verification import (
+    VerificationStatus,
+    DiscoveredOpportunity,
+    CompanyEntity,
+    JobVerificationRecord,
+    VerificationHistory
+)
 
 __all__ = [
     "BaseModel",
@@ -33,5 +40,10 @@ __all__ = [
     "OutreachMessage",
     "LinkedInPost",
     "AuditLog",
-    "IntegrationConfig"
+    "IntegrationConfig",
+    "VerificationStatus",
+    "DiscoveredOpportunity",
+    "CompanyEntity",
+    "JobVerificationRecord",
+    "VerificationHistory"
 ]

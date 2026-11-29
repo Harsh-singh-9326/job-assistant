@@ -100,6 +100,23 @@ class AutonomousScheduler:
                             
                 self.log_activity("Afternoon", "PREPARATION_COMPLETE", f"Prepared applications and recruiter outreach drafts.", "success")
 
+    async def linkedin_recruiter_discovery_cycle(self):
+        """Continuous (every 12 min): Discover LinkedIn recruiter posts (r3600 & r86400), score candidate fit, generate ATS resumes and prepare tailored emails."""
+        logger.info("Starting LinkedIn Recruiter Post Autonomous Cycle...")
+        self.log_activity("Continuous", "LINKEDIN_DISCOVERY_INITIATED", "Scanning LinkedIn hiring streams for recruiter posts (r3600 & r86400)...", "info")
+        try:
+            from app.services.linkedin_lead_service import linkedin_lead_service
+            async with AsyncSessionLocal() as db:
+                users = (await db.execute(select(User).where(User.is_active == True))).scalars().all()
+                total_posts = 0
+                for user in users:
+                    posts = await linkedin_lead_service.crawl_and_sync_recruitment_posts(db, user_id=user.id)
+                    total_posts += len(posts)
+                self.log_activity("Continuous", "LINKEDIN_POSTS_SYNCED", f"Discovered and matched {total_posts} recruiter posts (1h/24h windows).", "success")
+        except Exception as e:
+            logger.error(f"Error in linkedin_recruiter_discovery_cycle: {e}")
+            self.log_activity("Continuous", "LINKEDIN_DISCOVERY_FAILED", f"Cycle failed: {str(e)}", "error")
+
     async def evening_cycle(self):
         """18:00 Cycle: Check application statuses, queue follow-ups, compile daily report."""
         logger.info("Starting Evening Autonomous Cycle...")
@@ -122,9 +139,11 @@ class AutonomousScheduler:
             self.scheduler.add_job(self.morning_cycle, 'cron', hour=9, minute=0, id='morning_cycle', replace_existing=True)
             self.scheduler.add_job(self.afternoon_cycle, 'cron', hour=14, minute=0, id='afternoon_cycle', replace_existing=True)
             self.scheduler.add_job(self.evening_cycle, 'cron', hour=18, minute=0, id='evening_cycle', replace_existing=True)
+            # Continuous LinkedIn recruiter post discovery (every 12 mins)
+            self.scheduler.add_job(self.linkedin_recruiter_discovery_cycle, 'interval', minutes=12, id='linkedin_discovery_cycle', replace_existing=True)
             self.scheduler.start()
             self.is_running = True
-            logger.info("Autonomous AI Scheduler started successfully.")
+            logger.info("Autonomous AI Scheduler started successfully with LinkedIn Discovery.")
 
     def stop(self):
         if self.is_running:

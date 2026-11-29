@@ -18,31 +18,58 @@ import {
   UserCheck,
   ChevronDown,
   ChevronUp,
-  X
+  X,
+  Clock,
+  Briefcase,
+  Award,
+  Globe,
+  Download,
+  Eye,
+  Check
 } from 'lucide-react';
 import { api } from '@/lib/api';
 
 export default function LinkedInOutreachPage() {
-  const [tab, setTab] = useState<'posts' | 'messages'>('posts');
   const [posts, setPosts] = useState<any[]>([]);
   const [messages, setMessages] = useState<any[]>([]);
+  const [tab, setTab] = useState<'posts' | 'messages'>('posts');
   const [loading, setLoading] = useState(true);
   const [crawling, setCrawling] = useState(false);
-  const [filterEmailOnly, setFilterEmailOnly] = useState(false);
 
-  // Email Apply Modal State
-  const [selectedPost, setSelectedPost] = useState<any | null>(null);
-  const [resumeChoice, setResumeChoice] = useState<'tailored' | 'original'>('tailored');
+  // Filters State
+  const [timeWindow, setTimeWindow] = useState<string>('all');
+  const [locationFilter, setLocationFilter] = useState<string>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [minScoreFilter, setMinScoreFilter] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Modals State
+  const [selectedPostForEmail, setSelectedPostForEmail] = useState<any | null>(null);
+  const [selectedPostForJd, setSelectedPostForJd] = useState<any | null>(null);
+  const [selectedPostForRationale, setSelectedPostForRationale] = useState<any | null>(null);
+
+  // Email form state
   const [customSubject, setCustomSubject] = useState('');
   const [customBody, setCustomBody] = useState('');
+  const [resumeChoice, setResumeChoice] = useState<'tailored' | 'original'>('tailored');
   const [dispatching, setDispatching] = useState(false);
   const [dispatchSuccess, setDispatchSuccess] = useState<string | null>(null);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [downloadingResume, setDownloadingResume] = useState<string | null>(null);
 
   const loadData = async () => {
     try {
       setLoading(true);
+      const params: any = {};
+      if (timeWindow !== 'all') params.time_window = timeWindow;
+      if (locationFilter !== 'all') params.location = locationFilter;
+      if (categoryFilter !== 'all') params.category = categoryFilter;
+      if (statusFilter !== 'all') params.status = statusFilter;
+      if (minScoreFilter !== null) params.min_score = minScoreFilter;
+
       const [postsRes, msgsRes] = await Promise.all([
-        api.getLinkedInPosts().catch(() => []),
+        api.getLinkedInPosts(params).catch(() => []),
         api.getOutreachMessages().catch(() => ({ items: [] }))
       ]);
       setPosts(postsRes);
@@ -59,49 +86,80 @@ export default function LinkedInOutreachPage() {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [timeWindow, locationFilter, categoryFilter, statusFilter, minScoreFilter]);
 
   const handleCrawlFresh = async () => {
     try {
       setCrawling(true);
       const res = await api.crawlLinkedInPosts();
-      alert(`Crawler finished! ${res.message}`);
+      alert(`LinkedIn Stream Discovery Complete: ${res.message}`);
       loadData();
     } catch (e: any) {
-      alert(`Error crawling LinkedIn recruitment posts: ${e.message}`);
+      alert(`Discovery error: ${e.message}`);
     } finally {
       setCrawling(false);
     }
   };
 
+  const handleDownloadResume = async (post: any) => {
+    try {
+      setDownloadingResume(post.id);
+      const cleanComp = post.company_name?.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Company';
+      const cleanRole = post.extracted_job_title?.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Role';
+      await api.downloadLinkedInResume(post.id, `Harsh_Singh_${cleanComp}_${cleanRole}_Resume.pdf`);
+    } catch (err: any) {
+      alert(`Resume download failed: ${err.message}`);
+    } finally {
+      setDownloadingResume(null);
+    }
+  };
+
   const openEmailModal = (post: any) => {
-    setSelectedPost(post);
+    setSelectedPostForEmail(post);
     setResumeChoice('tailored');
-    setCustomSubject(`Application: ${post.extracted_job_title} - Cloud & DevOps Specialist`);
+    setCustomSubject(post.generated_email_subject || `Application for ${post.extracted_job_title} - Harsh Singh`);
     setCustomBody(
-      `Dear ${post.author_name.split(' ')[0]} and the ${post.company_name} Hiring Team,\n\n` +
-      `I came across your recruitment post on LinkedIn regarding the ${post.extracted_job_title} role at ${post.company_name}.\n\n` +
-      `With hands-on background in AWS Cloud infrastructure, Linux server administration, container automation (Docker/Kubernetes), and CI/CD pipelines, I am very enthusiastic about how my skills align with your engineering initiatives.\n\n` +
-      `I have attached my tailored resume for your review. I am based in ${post.extracted_location.split('/')[0].trim()} and available for an immediate discussion.\n\n` +
-      `Thank you for your time and consideration.\n`
+      post.generated_email_body ||
+      `Dear ${post.author_name?.split(' ')[0] || 'Hiring Team'},\n\n` +
+      `I am writing to apply for the ${post.extracted_job_title} role at ${post.company_name}, as shared on LinkedIn.\n\n` +
+      `With 1 year of production experience as a Linux Administrator managing 800+ VMs, KVM virtualization, and AWS cloud environments, I am confident in my ability to contribute to your engineering goals.\n\n` +
+      `I have attached my tailored 1-page ATS resume for your review.\n\n` +
+      `Best regards,\nHarsh Singh\n+91 9326707697 | HarshS9326@gmail.com`
     );
     setDispatchSuccess(null);
   };
 
+  const handleSaveDraft = async () => {
+    if (!selectedPostForEmail) return;
+    try {
+      setSavingDraft(true);
+      await api.updateLinkedInEmail(selectedPostForEmail.id, {
+        subject: customSubject,
+        body: customBody
+      });
+      alert('Email draft updated successfully!');
+      loadData();
+    } catch (e: any) {
+      alert(`Failed to save draft: ${e.message}`);
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
   const handleDispatchEmail = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPost) return;
+    if (!selectedPostForEmail) return;
 
     try {
       setDispatching(true);
-      const res = await api.applyLinkedInPostEmail(selectedPost.id, {
+      await api.applyLinkedInPostEmail(selectedPostForEmail.id, {
         resume_type: resumeChoice,
         custom_subject: customSubject,
         custom_body: customBody
       });
-      setDispatchSuccess(`Application email successfully dispatched to ${selectedPost.extracted_email}!`);
+      setDispatchSuccess(`Application email with 1-page ATS resume dispatched to ${selectedPostForEmail.extracted_email}!`);
       setTimeout(() => {
-        setSelectedPost(null);
+        setSelectedPostForEmail(null);
         loadData();
       }, 1500);
     } catch (err: any) {
@@ -111,206 +169,427 @@ export default function LinkedInOutreachPage() {
     }
   };
 
-  const filteredPosts = posts.filter(p => {
-    if (filterEmailOnly && !p.extracted_email) return false;
-    return true;
+  const handleApplyLink = async (post: any) => {
+    if (!post.extracted_application_url) return;
+    try {
+      window.open(post.extracted_application_url, '_blank');
+      await api.applyLinkedInPostLink(post.id);
+      loadData();
+    } catch (e: any) {
+      console.error(e);
+    }
+  };
+
+  // Local search filtering
+  const displayPosts = posts.filter((p) => {
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      p.extracted_job_title?.toLowerCase().includes(q) ||
+      p.company_name?.toLowerCase().includes(q) ||
+      p.author_name?.toLowerCase().includes(q) ||
+      p.post_content?.toLowerCase().includes(q) ||
+      p.extracted_location?.toLowerCase().includes(q)
+    );
   });
 
   return (
-    <div className="p-4 sm:p-6 md:p-8 space-y-6 max-w-6xl mx-auto w-full">
+    <div className="p-4 sm:p-6 md:p-8 space-y-6 max-w-7xl mx-auto w-full">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 p-6 rounded-2xl text-white shadow-xl">
         <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-            <Linkedin className="w-6 h-6 text-blue-600" />
-            <span>LinkedIn Recruitment Posts & Lead Stream</span>
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Autonomous algorithm that discovers active hiring posts, extracts full JD & recruiter emails, and dispatches tailored email applications.
+          <div className="flex items-center gap-2">
+            <div className="p-2 bg-blue-500/20 border border-blue-400/30 rounded-xl">
+              <Linkedin className="w-6 h-6 text-blue-400" />
+            </div>
+            <h1 className="text-xl sm:text-2xl font-black tracking-tight">
+              LinkedIn Recruiter Job Post Discovery & Auto-Apply
+            </h1>
+          </div>
+          <p className="text-xs sm:text-sm text-slate-300 mt-2 max-w-2xl">
+            Autonomous engine discovering genuine recruiter hiring posts published within the <span className="text-emerald-400 font-semibold">last 1 hour</span> (<code>f_TPR=r3600</code>) and 24 hours. Evaluates 5-factor fit, tailors 1-page ATS resumes, and dispatches via authenticated SMTP.
           </p>
         </div>
 
         <button
           onClick={handleCrawlFresh}
           disabled={crawling}
-          className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-2 shadow-md shadow-blue-600/20 active:scale-95 transition disabled:opacity-50 self-start sm:self-auto"
+          className="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-2.5 shadow-lg shadow-blue-600/30 active:scale-95 transition disabled:opacity-50 self-start sm:self-auto"
         >
-          <RotateCw className={`w-3.5 h-3.5 ${crawling ? 'animate-spin' : ''}`} />
-          <span>{crawling ? 'Scanning LinkedIn Feeds...' : 'Discover Fresh Posts'}</span>
+          <RotateCw className={`w-4 h-4 ${crawling ? 'animate-spin' : ''}`} />
+          <span>{crawling ? 'Scanning LinkedIn Streams...' : 'Discover Fresh Posts'}</span>
         </button>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
         <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-semibold">
           <button
             onClick={() => setTab('posts')}
-            className={`px-3.5 py-1.5 rounded-lg transition-all flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-lg transition-all flex items-center gap-2 ${
               tab === 'posts' ? 'bg-white text-blue-600 shadow-sm font-bold' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-            <span>Hiring Posts & Direct Email Leads ({posts.length})</span>
+            <Sparkles className="w-4 h-4 text-blue-600" />
+            <span>Recruiter Hiring Posts ({displayPosts.length})</span>
           </button>
           <button
             onClick={() => setTab('messages')}
-            className={`px-3.5 py-1.5 rounded-lg transition-all flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-lg transition-all flex items-center gap-2 ${
               tab === 'messages' ? 'bg-white text-blue-600 shadow-sm font-bold' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Linkedin className="w-3.5 h-3.5 text-slate-500" />
+            <Linkedin className="w-4 h-4 text-slate-500" />
             <span>Connection Notes ({messages.length})</span>
           </button>
         </div>
 
-        {tab === 'posts' && (
-          <label className="flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={filterEmailOnly}
-              onChange={(e) => setFilterEmailOnly(e.target.checked)}
-              className="rounded text-blue-600 focus:ring-blue-500"
-            />
-            <span>Has Direct Recruiter Email Only</span>
-          </label>
-        )}
+        <div className="text-xs text-slate-500 font-medium hidden sm:block">
+          Candidate Profile: <strong className="text-slate-800">Harsh Singh (0-2 Yrs Linux/Cloud)</strong>
+        </div>
       </div>
 
-      {/* Tab 1: LinkedIn Recruitment Posts */}
       {tab === 'posts' && (
-        <div className="space-y-4">
-          {filteredPosts.length === 0 ? (
-            <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center text-xs text-slate-500">
-              No recruitment posts found matching your filter. Click &ldquo;Discover Fresh Posts&rdquo; to scan LinkedIn hiring feeds.
+        <>
+          {/* Filters Bar */}
+          <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-sm space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2 text-xs font-bold text-slate-700">
+              <span className="flex items-center gap-1.5">
+                <Filter className="w-4 h-4 text-blue-600" />
+                Discovery & Evaluation Filters
+              </span>
+              <span className="text-slate-400 font-normal">
+                Showing {displayPosts.length} matching posts
+              </span>
             </div>
-          ) : (
-            filteredPosts.map((post) => (
-              <div key={post.id} className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md transition space-y-4">
-                {/* Author & Header */}
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 font-bold text-base flex-shrink-0">
-                      {post.author_name?.charAt(0) || 'L'}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="font-bold text-sm sm:text-base text-slate-900 leading-snug">
-                          {post.author_name}
-                        </h3>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
-                          <Sparkles className="w-3 h-3" />
-                          <span>{post.match_score}% Match</span>
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-500 mt-0.5 font-medium">
-                        {post.author_headline}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 mt-1 font-semibold">
-                        <span className="text-slate-900">{post.company_name}</span>
-                        <span>&bull;</span>
-                        <span className="text-blue-700">{post.extracted_job_title}</span>
-                        <span>&bull;</span>
-                        <span className="text-slate-500">{post.extracted_location}</span>
-                      </div>
-                    </div>
-                  </div>
 
-                  <div className="flex items-center gap-2 self-end sm:self-auto">
-                    {post.post_url && (
-                      <a
-                        href={post.post_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-semibold flex items-center gap-1.5 transition"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>View Post</span>
-                      </a>
-                    )}
-                  </div>
-                </div>
-
-                {/* Extracted Skills Chips */}
-                {post.tags && post.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {post.tags.map((tag: string, idx: number) => (
-                      <span key={idx} className="bg-slate-100 text-slate-700 text-[11px] font-medium px-2.5 py-0.5 rounded-md border border-slate-200/70">
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {/* Post Content Box */}
-                <div className="p-4 bg-slate-50/80 rounded-xl border border-slate-100 text-xs text-slate-700 leading-relaxed font-sans whitespace-pre-line max-h-56 overflow-y-auto">
-                  {post.post_content}
-                </div>
-
-                {/* Application Actions Bar */}
-                <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="text-xs text-slate-600">
-                    {post.extracted_email ? (
-                      <div className="flex items-center gap-1.5 text-emerald-800 font-medium">
-                        <Mail className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-                        <span>Direct Email: <strong>{post.extracted_email}</strong></span>
-                      </div>
-                    ) : post.extracted_application_url ? (
-                      <div className="flex items-center gap-1.5 text-blue-700 font-medium">
-                        <ExternalLink className="w-3.5 h-3.5 text-blue-600 flex-shrink-0" />
-                        <span>Portal: <a href={post.extracted_application_url} target="_blank" rel="noreferrer" className="underline">{post.extracted_application_url}</a></span>
-                      </div>
-                    ) : (
-                      <span className="text-slate-400">Apply via direct LinkedIn message or comment</span>
-                    )}
-                  </div>
-
-                  <div className="flex gap-2 self-end sm:self-auto">
-                    {post.status === 'applied_via_email' ? (
-                      <span className="px-3.5 py-2 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                        <span>Email Application Sent</span>
-                      </span>
-                    ) : post.extracted_email ? (
-                      <button
-                        onClick={() => openEmailModal(post)}
-                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 shadow-sm transition"
-                      >
-                        <Mail className="w-3.5 h-3.5" />
-                        <span>Send Tailored Email Application &rarr;</span>
-                      </button>
-                    ) : post.extracted_application_url ? (
-                      <a
-                        href={post.extracted_application_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 transition"
-                      >
-                        <span>Apply on Portal &rarr;</span>
-                      </a>
-                    ) : null}
-                  </div>
-                </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+              {/* Time Window */}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Time Window</label>
+                <select
+                  value={timeWindow}
+                  onChange={(e) => setTimeWindow(e.target.value)}
+                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="all">All Windows</option>
+                  <option value="r3600">⚡ Last 1 Hour (f_TPR=r3600)</option>
+                  <option value="r86400">📅 Last 24 Hours (f_TPR=r86400)</option>
+                </select>
               </div>
-            ))
-          )}
-        </div>
+
+              {/* Location */}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Location</label>
+                <select
+                  value={locationFilter}
+                  onChange={(e) => setLocationFilter(e.target.value)}
+                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="all">All Locations</option>
+                  <option value="india">🇮🇳 India (Bengaluru/Mumbai/Delhi)</option>
+                  <option value="remote">🌐 Remote Worldwide / India</option>
+                </select>
+              </div>
+
+              {/* Category */}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Role Category</label>
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="all">All Roles</option>
+                  <option value="cloud">Cloud Engineer</option>
+                  <option value="devops">DevOps Engineer</option>
+                  <option value="sre">Site Reliability Engineer (SRE)</option>
+                  <option value="platform">Platform Engineer</option>
+                  <option value="support">Cloud Support / Linux</option>
+                </select>
+              </div>
+
+              {/* Status */}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Status</label>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="not_applied">⏳ Not Applied</option>
+                  <option value="applied">✅ Applied (Email / Link)</option>
+                </select>
+              </div>
+
+              {/* Min Match Score */}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Match Score</label>
+                <select
+                  value={minScoreFilter === null ? 'all' : minScoreFilter.toString()}
+                  onChange={(e) => setMinScoreFilter(e.target.value === 'all' ? null : Number(e.target.value))}
+                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="all">All Matches</option>
+                  <option value="85">🌟 85%+ (Excellent Fit)</option>
+                  <option value="70">🎯 70%+ (Good Fit)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Keyword Search */}
+            <div className="relative pt-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3.5" />
+              <input
+                type="text"
+                placeholder="Search job title, company, recruiter name, or skills..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-9 pr-4 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          {/* Posts List */}
+          <div className="space-y-4">
+            {loading ? (
+              <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-3">
+                <RotateCw className="w-6 h-6 text-blue-600 animate-spin mx-auto" />
+                <p className="text-xs text-slate-500 font-semibold">Loading discovered recruiter posts...</p>
+              </div>
+            ) : displayPosts.length === 0 ? (
+              <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-3">
+                <AlertCircle className="w-8 h-8 text-slate-400 mx-auto" />
+                <h3 className="text-sm font-bold text-slate-800">No recruitment posts found</h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  No recruiter posts match your active filter criteria. Try broadening your filter or trigger a fresh discovery scan.
+                </p>
+                <button
+                  onClick={handleCrawlFresh}
+                  className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span>Discover Fresh Posts</span>
+                </button>
+              </div>
+            ) : (
+              displayPosts.map((post) => {
+                const isOneHour = post.time_window === 'r3600';
+                const score = post.match_score || 0;
+                const isExcellent = score >= 85;
+                const isGood = score >= 70 && score < 85;
+                const isApplied = post.status?.startsWith('applied');
+
+                return (
+                  <div
+                    key={post.id}
+                    className={`bg-white rounded-2xl border transition-all duration-200 p-5 sm:p-6 space-y-4 shadow-sm hover:shadow-md ${
+                      isOneHour ? 'border-emerald-300 ring-1 ring-emerald-200/60' : 'border-slate-200'
+                    }`}
+                  >
+                    {/* Header: Author + Role + Score */}
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                      <div className="flex items-start gap-3">
+                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 text-white font-bold text-lg flex items-center justify-center flex-shrink-0 shadow-sm">
+                          {post.author_name?.charAt(0) || 'L'}
+                        </div>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="font-bold text-sm sm:text-base text-slate-900 leading-tight">
+                              {post.extracted_job_title || 'Engineering Opportunity'}
+                            </h3>
+                            {isOneHour && (
+                              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                <span>&lt; 1h ago (r3600)</span>
+                              </span>
+                            )}
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 ${
+                                isExcellent
+                                  ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                                  : isGood
+                                  ? 'bg-blue-100 text-blue-900 border border-blue-300'
+                                  : 'bg-amber-100 text-amber-900 border border-amber-300'
+                              }`}
+                            >
+                              <Sparkles className="w-3 h-3" />
+                              <span>{score}% Match ({isExcellent ? 'Excellent' : isGood ? 'Good' : 'Moderate'})</span>
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 mt-1">
+                            <span className="font-bold text-slate-900 flex items-center gap-1">
+                              <Building2 className="w-3.5 h-3.5 text-slate-500" />
+                              {post.company_name}
+                            </span>
+                            <span>&bull;</span>
+                            <span className="flex items-center gap-1 text-slate-600">
+                              <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                              {post.extracted_location}
+                            </span>
+                            {post.experience_required && (
+                              <>
+                                <span>&bull;</span>
+                                <span className="flex items-center gap-1 text-purple-700 font-semibold">
+                                  <Briefcase className="w-3.5 h-3.5 text-purple-500" />
+                                  {post.experience_required}
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          <p className="text-xs text-slate-500 mt-1 font-medium">
+                            Posted by <strong className="text-slate-700">{post.author_name}</strong> &bull; {post.author_headline}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Right Header Status / Links */}
+                      <div className="flex items-center gap-2 self-start sm:self-auto">
+                        {isApplied ? (
+                          <span className="px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold flex items-center gap-1.5">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>{post.status === 'applied_via_email' ? 'Applied via Email' : 'Applied via Link'}</span>
+                          </span>
+                        ) : (
+                          <span className="px-3 py-1 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold">
+                            New Lead
+                          </span>
+                        )}
+
+                        {post.post_url && (
+                          <a
+                            href={post.post_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-semibold flex items-center gap-1 transition"
+                            title="Open original LinkedIn post"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">LinkedIn Post</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Skill Tags */}
+                    {post.required_skills && post.required_skills.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold text-slate-500 mr-1">Skills:</span>
+                        {post.required_skills.map((skill: string, idx: number) => (
+                          <span
+                            key={idx}
+                            className="bg-slate-100 text-slate-700 text-[11px] font-semibold px-2.5 py-0.5 rounded-lg border border-slate-200"
+                          >
+                            {skill}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Post Excerpt Preview */}
+                    <div className="p-3.5 bg-slate-50/80 rounded-xl border border-slate-200/70 text-xs text-slate-700 whitespace-pre-line line-clamp-3 font-sans">
+                      {post.post_content}
+                    </div>
+
+                    {/* Action Bar */}
+                    <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      {/* Left: Contact Info */}
+                      <div className="text-xs">
+                        {post.extracted_email ? (
+                          <div className="flex items-center gap-1.5 text-emerald-900 font-bold">
+                            <Mail className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                            <span>Recruiter Email: <code className="bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">{post.extracted_email}</code></span>
+                          </div>
+                        ) : post.extracted_application_url ? (
+                          <div className="flex items-center gap-1.5 text-blue-900 font-bold">
+                            <Globe className="w-4 h-4 text-blue-600 flex-shrink-0" />
+                            <span>Application URL: <a href={post.extracted_application_url} target="_blank" rel="noreferrer" className="underline truncate max-w-xs">{post.extracted_application_url}</a></span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 font-medium">Apply via direct LinkedIn post comment or author profile</span>
+                        )}
+                      </div>
+
+                      {/* Right: Action Buttons */}
+                      <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
+                        {/* View JD Button */}
+                        <button
+                          onClick={() => setSelectedPostForJd(post)}
+                          className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1 transition"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-slate-500" />
+                          <span>View JD</span>
+                        </button>
+
+                        {/* Match Rationale Button */}
+                        <button
+                          onClick={() => setSelectedPostForRationale(post)}
+                          className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1 transition"
+                        >
+                          <Award className="w-3.5 h-3.5 text-blue-600" />
+                          <span>Match Rationale</span>
+                        </button>
+
+                        {/* View/Download Tailored Resume */}
+                        <button
+                          onClick={() => handleDownloadResume(post)}
+                          disabled={downloadingResume === post.id}
+                          className="px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50/50 hover:bg-blue-100/50 text-blue-800 text-xs font-bold flex items-center gap-1 transition disabled:opacity-50"
+                        >
+                          <Download className="w-3.5 h-3.5 text-blue-600" />
+                          <span>{downloadingResume === post.id ? 'Generating...' : '1-Page ATS Resume'}</span>
+                        </button>
+
+                        {/* Apply / Email Buttons */}
+                        {post.extracted_email ? (
+                          <button
+                            onClick={() => openEmailModal(post)}
+                            className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95"
+                          >
+                            <Mail className="w-3.5 h-3.5" />
+                            <span>{isApplied ? 'Edit / Resend Email' : 'Apply via Email / SMTP'}</span>
+                          </button>
+                        ) : post.extracted_application_url ? (
+                          <button
+                            onClick={() => handleApplyLink(post)}
+                            className="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Apply on Portal &rarr;</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </>
       )}
 
       {/* Tab 2: LinkedIn Connection Notes */}
       {tab === 'messages' && (
         <div className="space-y-4">
           {messages.length === 0 ? (
-            <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center text-xs text-slate-500">
-              No connection notes drafted yet. Connection notes generated during discovery will appear here.
+            <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-2">
+              <Linkedin className="w-8 h-8 text-blue-600 mx-auto" />
+              <h3 className="text-sm font-bold text-slate-800">No Connection Notes Drafted Yet</h3>
+              <p className="text-xs text-slate-500">
+                Connection notes drafted during recruiter discovery cycles will appear here for 1-click review and copy.
+              </p>
             </div>
           ) : (
             messages.map((msg) => (
-              <div key={msg.id} className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm space-y-3">
+              <div key={msg.id} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="font-bold text-sm text-slate-900">
                     {msg.recruiter?.full_name} &bull; <span className="text-slate-500">{msg.recruiter?.title}</span>
                   </h3>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
+                  <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800">
                     {msg.status.toUpperCase()}
                   </span>
                 </div>
@@ -323,8 +602,152 @@ export default function LinkedInOutreachPage() {
         </div>
       )}
 
-      {/* End-to-End Email Application Modal */}
-      {selectedPost && (
+      {/* MODAL 1: View JD Modal */}
+      {selectedPostForJd && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-slate-200">
+            <div className="p-4 sm:p-5 border-b border-slate-100 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                  {selectedPostForJd.extracted_job_title}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {selectedPostForJd.company_name} &bull; {selectedPostForJd.extracted_location}
+                </p>
+              </div>
+              <button
+                onClick={() => setSelectedPostForJd(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 text-xs text-slate-700">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1">
+                <div><strong>Author:</strong> {selectedPostForJd.author_name} ({selectedPostForJd.author_headline})</div>
+                {selectedPostForJd.author_profile_url && (
+                  <div>
+                    <strong>Author Profile:</strong>{' '}
+                    <a href={selectedPostForJd.author_profile_url} target="_blank" rel="noreferrer" className="text-blue-600 underline">
+                      {selectedPostForJd.author_profile_url}
+                    </a>
+                  </div>
+                )}
+                {selectedPostForJd.experience_required && (
+                  <div><strong>Required Experience:</strong> {selectedPostForJd.experience_required}</div>
+                )}
+                {selectedPostForJd.application_instructions && (
+                  <div><strong>Instructions:</strong> {selectedPostForJd.application_instructions}</div>
+                )}
+              </div>
+
+              <div>
+                <h4 className="font-bold text-slate-900 uppercase tracking-wider text-[11px] mb-1.5">Full Recruiter Post Description:</h4>
+                <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 whitespace-pre-line leading-relaxed font-sans text-slate-800">
+                  {selectedPostForJd.post_content}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-slate-100 flex justify-end gap-2">
+              <button
+                onClick={() => setSelectedPostForJd(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: Match Rationale Modal */}
+      {selectedPostForRationale && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-slate-200">
+            <div className="p-4 sm:p-5 border-b border-slate-100 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <Award className="w-5 h-5 text-blue-600" />
+                  <span>Candidate Match Breakdown</span>
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Evaluation for {selectedPostForRationale.extracted_job_title} at {selectedPostForRationale.company_name}
+                </p>
+              </div>
+              <button
+                onClick={() => setSelectedPostForRationale(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              {/* Overall Score Badge */}
+              <div className="p-4 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 flex items-center justify-between">
+                <div>
+                  <div className="text-xs text-blue-800 font-bold uppercase tracking-wider">Overall Match Score</div>
+                  <div className="text-2xl font-black text-blue-900 mt-0.5">{selectedPostForRationale.match_score}%</div>
+                </div>
+                <div className="text-right">
+                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-blue-600 text-white">
+                    {selectedPostForRationale.match_score >= 85 ? 'Excellent Fit' : selectedPostForRationale.match_score >= 70 ? 'Good Fit' : 'Moderate Fit'}
+                  </span>
+                </div>
+              </div>
+
+              {/* 5-Factor Weights Overview */}
+              <div className="space-y-2">
+                <h4 className="font-bold text-slate-800 text-[11px] uppercase tracking-wider">Scoring Weight Distribution</h4>
+                <div className="grid grid-cols-5 gap-2 text-center text-[10px]">
+                  <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg">
+                    <div className="font-black text-slate-800">25%</div>
+                    <div className="text-slate-500">Title Match</div>
+                  </div>
+                  <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg">
+                    <div className="font-black text-slate-800">30%</div>
+                    <div className="text-slate-500">Skills Overlap</div>
+                  </div>
+                  <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg">
+                    <div className="font-black text-slate-800">20%</div>
+                    <div className="text-slate-500">Experience</div>
+                  </div>
+                  <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg">
+                    <div className="font-black text-slate-800">15%</div>
+                    <div className="text-slate-500">Location</div>
+                  </div>
+                  <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg">
+                    <div className="font-black text-slate-800">10%</div>
+                    <div className="text-slate-500">Recency</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Detailed Explanation */}
+              <div>
+                <h4 className="font-bold text-slate-800 text-[11px] uppercase tracking-wider mb-1.5">Algorithmic Analysis & Rationale</h4>
+                <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 font-mono text-[11px] text-slate-800 whitespace-pre-line leading-relaxed">
+                  {selectedPostForRationale.match_explanation || 'No rationale available for this post.'}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-slate-100 flex justify-end">
+              <button
+                onClick={() => setSelectedPostForRationale(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 3: View / Edit & Send Application Email Modal */}
+      {selectedPostForEmail && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
             {/* Modal Header */}
@@ -332,13 +755,13 @@ export default function LinkedInOutreachPage() {
               <div>
                 <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
                   <Mail className="w-5 h-5 text-emerald-600" />
-                  <span>Send Tailored Email Application</span>
+                  <span>Review & Dispatch Application Email</span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Sending to <span className="font-semibold text-slate-800">{selectedPost.extracted_email}</span> for <span className="font-semibold text-slate-800">{selectedPost.extracted_job_title}</span>
+                  Recruiter: <strong className="text-slate-800">{selectedPostForEmail.extracted_email}</strong> &bull; {selectedPostForEmail.extracted_job_title} at {selectedPostForEmail.company_name}
                 </p>
               </div>
-              <button onClick={() => setSelectedPost(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100">
+              <button onClick={() => setSelectedPostForEmail(null)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -352,32 +775,27 @@ export default function LinkedInOutreachPage() {
                 </div>
               )}
 
-              {/* Resume Selector */}
-              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Attach Resume Type</span>
-                </h4>
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <div
-                    onClick={() => setResumeChoice('tailored')}
-                    className={`p-2.5 rounded-lg border cursor-pointer text-xs transition ${
-                      resumeChoice === 'tailored' ? 'bg-emerald-50 border-emerald-500 font-bold text-emerald-950 ring-1 ring-emerald-400' : 'bg-white border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <span>⚡ AI-Tailored ATS Resume</span>
-                    <span className="block text-[10px] font-normal text-slate-500 mt-0.5">Keywords optimized for this JD</span>
-                  </div>
-                  <div
-                    onClick={() => setResumeChoice('original')}
-                    className={`p-2.5 rounded-lg border cursor-pointer text-xs transition ${
-                      resumeChoice === 'original' ? 'bg-blue-50 border-blue-500 font-bold text-blue-950 ring-1 ring-blue-400' : 'bg-white border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <span>📄 Original Master Resume</span>
-                    <span className="block text-[10px] font-normal text-slate-500 mt-0.5">Genuine uploaded base PDF</span>
+              {/* Resume Attachment Badge */}
+              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-5 h-5 text-blue-600 flex-shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">
+                      Tailored 1-Page ATS Resume Attached
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Generated strictly with Harsh Singh&apos;s verified background (800+ VMs, Linux, KVM, AWS, Docker)
+                    </div>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadResume(selectedPostForEmail)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-white text-xs font-semibold text-slate-700 flex items-center gap-1"
+                >
+                  <Download className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Preview PDF</span>
+                </button>
               </div>
 
               {/* Subject */}
@@ -397,10 +815,10 @@ export default function LinkedInOutreachPage() {
               {/* Body */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                  Email Body (Tailored to Job Description)
+                  Email Pitch (Tailored to Recruiter Post)
                 </label>
                 <textarea
-                  rows={8}
+                  rows={9}
                   required
                   value={customBody}
                   onChange={(e) => setCustomBody(e.target.value)}
@@ -409,22 +827,33 @@ export default function LinkedInOutreachPage() {
               </div>
 
               {/* Actions */}
-              <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
                 <button
                   type="button"
-                  onClick={() => setSelectedPost(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold border border-slate-300 text-slate-700 hover:bg-slate-100 transition"
+                  onClick={handleSaveDraft}
+                  disabled={savingDraft}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold border border-slate-300 text-slate-700 hover:bg-slate-100 transition disabled:opacity-50"
                 >
-                  Cancel
+                  {savingDraft ? 'Saving Draft...' : 'Save Draft'}
                 </button>
-                <button
-                  type="submit"
-                  disabled={dispatching}
-                  className="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-md shadow-emerald-600/20 disabled:opacity-50 transition"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>{dispatching ? 'Dispatching Email...' : 'Send Application Email Now'}</span>
-                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPostForEmail(null)}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold border border-slate-300 text-slate-700 hover:bg-slate-100 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={dispatching}
+                    className="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-md shadow-emerald-600/20 disabled:opacity-50 transition active:scale-95"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{dispatching ? 'Dispatching via SMTP...' : 'Send Application via SMTP'}</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>

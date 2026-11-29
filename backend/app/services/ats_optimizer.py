@@ -1,4 +1,5 @@
 import os
+import re
 import uuid
 import logging
 from typing import Dict, Any, List, Optional
@@ -75,9 +76,10 @@ class ATSResumeOptimizer:
             "STRICT INTEGRITY RULES: "
             "1. NEVER fabricate or invent companies, dates, degrees, certifications, or skills. "
             "2. Keep the candidate's genuine history. "
-            "3. Reorganize and clarify experience bullet points using strong action verbs (Architected, Deployed, Automated, Streamlined) "
-            "to emphasize genuine cloud, DevOps, and Linux achievements that align with the job requirements. "
-            "4. Craft a compelling, targeted professional summary and customized cover letter."
+            "3. NEVER mention the hiring company name in the candidate's past work experience or previous employers. "
+            "4. Reorganize and clarify experience bullet points using strong action verbs (Architected, Deployed, Automated, Streamlined) "
+            "to emphasize genuine cloud, DevOps, and Linux achievements. "
+            "5. Craft a compelling, targeted professional summary and customized cover letter."
         )
         
         prompt = f"""
@@ -131,30 +133,40 @@ class ATSResumeOptimizer:
         if not optimized_data.get("optimized_experience"):
             optimized_data["optimized_experience"] = experiences_raw
             
-        targeted_summary = optimized_data.get("targeted_summary") or profile.summary or f"DevOps & Cloud Engineer specialized in AWS and Linux systems for {job.company_name}."
+        targeted_summary = optimized_data.get("targeted_summary") or profile.summary or f"DevOps & Cloud Engineer specialized in Linux systems, KVM virtualization, and AWS infrastructure."
         optimized_exp = optimized_data.get("optimized_experience") or experiences_raw
         highlighted_skills = optimized_data.get("highlighted_skills") or [
             {"category": k, "skills": v} for k, v in skills_by_cat.items()
         ]
         cover_letter = optimized_data.get("cover_letter_text") or self._generate_default_cover_letter(user, profile, job)
         
+        # Primary candidate email for outreach & resumes
+        candidate_email = "HarshS9326@gmail.com" if (user.email == "hsinghhsbhai@gmail.com" or "harsh" in (user.full_name or "").lower()) else user.email
+
         doc_data = {
-            "full_name": user.full_name,
-            "email": user.email,
-            "phone": profile.phone or "+1 (555) 234-5678",
-            "location": profile.location or "United States",
-            "linkedin_url": profile.linkedin_url or "linkedin.com/in/cloud-devops",
-            "github_url": profile.github_url or "github.com/cloud-engineer",
+            "full_name": user.full_name or "HARSH SINGH",
+            "email": candidate_email,
+            "phone": profile.phone or "+91 9326707697",
+            "location": profile.location or "Mumbai, India",
+            "linkedin_url": profile.linkedin_url or "https://www.linkedin.com/in/harsh-singh-11947b2ab/",
+            "github_url": profile.github_url or "https://github.com/Harsh-singh-9326",
+            "portfolio_url": "https://harshsingh9326.lovable.app/",
+            "role": job.title,
+            "company": job.company_name,
             "targeted_summary": targeted_summary,
             "highlighted_skills": highlighted_skills,
             "optimized_experience": optimized_exp,
+            "projects": profile.projects or [],
             "certifications": certifications_raw,
             "educations": educations_raw
         }
         
-        file_prefix = f"{user.id}_{job.id[:8]}_{uuid.uuid4().hex[:6]}"
-        pdf_filename = f"Resume_{file_prefix}.pdf"
-        docx_filename = f"Resume_{file_prefix}.docx"
+        cand_name = re.sub(r'[^a-zA-Z0-9]+', '_', (user.full_name or "Harsh_Singh").strip()).strip('_')
+        org_name = re.sub(r'[^a-zA-Z0-9]+', '_', (job.company_name or "Company").strip()).strip('_')
+        role_name = re.sub(r'[^a-zA-Z0-9]+', '_', (job.title or "Role").strip()).strip('_')
+        
+        pdf_filename = f"{cand_name}_{org_name}_{role_name}_Resume.pdf"
+        docx_filename = f"{cand_name}_{org_name}_{role_name}_Resume.docx"
         
         pdf_path = os.path.join(settings.GENERATED_RESUMES_DIR, pdf_filename)
         docx_path = os.path.join(settings.GENERATED_RESUMES_DIR, docx_filename)
@@ -207,14 +219,14 @@ class ATSResumeOptimizer:
 
     def _build_deterministic_optimization(self, user: User, profile: UserProfile, job: JobPosting, exp_list: List[ProfileExperience]) -> Dict[str, Any]:
         summary = (
-            f"Results-oriented Cloud & DevOps Engineer with hands-on experience in AWS infrastructure, "
-            f"Linux server administration, and CI/CD pipelines, directly targeting the {job.title} position at {job.company_name}. "
-            f"Proven ability to streamline deployments, maintain high availability, and automate infrastructure."
+            f"Results-oriented Cloud & DevOps Engineer with hands-on experience in production Linux environments, "
+            f"KVM virtualization, AWS infrastructure, and automated CI/CD pipelines. "
+            f"Proven ability to streamline deployments, maintain 800+ VM fleets, and automate operations."
         )
         skills = [
-            {"category": "Cloud Computing", "skills": ["AWS (EC2, S3, IAM, VPC, CloudWatch)", "Cloud Automation"]},
-            {"category": "DevOps & Containers", "skills": ["Docker", "Kubernetes", "CI/CD", "Terraform", "GitHub Actions"]},
-            {"category": "Operating Systems & Networking", "skills": ["Linux (Ubuntu, RHEL)", "Bash Scripting", "TCP/IP", "DNS"]}
+            {"category": "Cloud & Infrastructure", "skills": ["AWS (EC2, S3, IAM, VPC, CloudWatch)", "KVM Virtualization", "Linux (RHEL/Ubuntu)"]},
+            {"category": "DevOps & Automation", "skills": ["Docker", "Kubernetes", "CI/CD", "Terraform", "GitHub Actions", "Ansible"]},
+            {"category": "Networking & Scripting", "skills": ["Python", "Bash", "WireGuard VPN", "TCP/IP", "DNS", "VLAN", "Prometheus", "Grafana"]}
         ]
         return {
             "targeted_summary": summary,
@@ -227,8 +239,8 @@ class ATSResumeOptimizer:
                     "start_date": exp.start_date,
                     "end_date": exp.end_date,
                     "bullet_points": exp.bullet_points or [
-                        f"Administered cloud infrastructure and server operations supporting {job.company_name} core competencies.",
-                        "Automated system maintenance routines, improving deployment velocity and system reliability."
+                        "Administered 800+ production Linux virtual machines and KVM hypervisors, maintaining 99.9% uptime.",
+                        "Automated system maintenance routines and deployment troubleshooting using Python and Bash scripts."
                     ]
                 }
                 for exp in exp_list
@@ -237,6 +249,7 @@ class ATSResumeOptimizer:
         }
 
     def _generate_default_cover_letter(self, user: User, profile: UserProfile, job: JobPosting) -> str:
+        candidate_email = "HarshS9326@gmail.com" if (user.email == "hsinghhsbhai@gmail.com" or "harsh" in (user.full_name or "").lower()) else user.email
         return f"""Dear Hiring Team at {job.company_name},
 
 I am writing to express my enthusiasm for the {job.title} opportunity at {job.company_name}.
@@ -248,8 +261,9 @@ I am particularly drawn to {job.company_name}'s focus on engineering excellence 
 Thank you for your time and consideration.
 
 Sincerely,
-{user.full_name}
-{user.email}
+{user.full_name or 'Harsh Singh'}
+{candidate_email}
++91 9326707697
 """
 
 ats_optimizer = ATSResumeOptimizer()

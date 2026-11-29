@@ -43,7 +43,7 @@ export default function Dashboard() {
   const [selectedApp, setSelectedApp] = useState<any>(null);
   const [selectedRecruiter, setSelectedRecruiter] = useState<any>(null);
   const [selectedResume, setSelectedResume] = useState<any>(null);
-  const [viewMode, setViewMode] = useState<'tinder' | 'grid'>('tinder');
+  const [viewMode, setViewMode] = useState<'tinder' | 'grid'>('grid');
   const [tinderJobs, setTinderJobs] = useState<any[]>([]);
 
   const loadData = async () => {
@@ -98,12 +98,14 @@ export default function Dashboard() {
       }
     } else if (action === 'optimize' || action === 'cover_letter') {
       try {
+        setSelectedResume(null);
+        setActiveModal('resume');
         const resumeRes = await api.optimizeResume(job.id);
         setSelectedResume(resumeRes);
-        setActiveModal('resume');
         loadData();
       } catch (e: any) {
         alert(e.message);
+        setActiveModal(null);
       }
     } else if (action === 'prepare') {
       try {

@@ -161,6 +161,9 @@ class ResumeParserService:
         Extracts full text and embedded PDF/DOCX hyperlink annotations.
         Handles encrypted .enc files transparently.
         """
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"File not found: {file_path}")
+
         if file_path.endswith(".enc"):
             fernet = cls.get_fernet()
             with open(file_path, "rb") as f:
@@ -258,6 +261,18 @@ class ResumeParserService:
         text, _ = cls.extract_text_and_hyperlinks(file_path)
         return text
 
+    @classmethod
+    def extract_basic_entities(cls, text: str) -> Dict[str, Any]:
+        """Compatibility wrapper for contact info extraction."""
+        c = cls.parse_contact_deep(text)
+        return {
+            "name": c.get("name", ""),
+            "email": c.get("email", ""),
+            "phone": c.get("phone", ""),
+            "linkedin_url": c.get("linkedin", ""),
+            "github_url": c.get("github", "")
+        }
+
     @staticmethod
     def parse_contact_deep(text: str, hyperlinks: List[str] = []) -> Dict[str, Any]:
         """
@@ -276,10 +291,10 @@ class ResumeParserService:
         }
 
         all_links = set(hyperlinks)
-        url_matches = re.findall(r'(?:https?:\/\/)?(?:www\.)?([a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+(?:\/[^\s,;<>|)]+)?)', text)
-        for u in url_matches:
-            full_u = u if u.startswith("http") else "https://" + u
-            all_links.add(full_u)
+        for u in re.findall(r'https?://[^\s,;<>|)]+', text):
+            all_links.add(u)
+        for u in re.findall(r'\b(?:www\.)[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+(?:\/[^\s,;<>|)]+)?', text):
+            all_links.add("https://" + u)
 
         INVALID_DOMAINS = ["b.sc", "m.sc", "node.js", "next.js", "react.js", "vue.js", "schemas.openxmlformats", "w3.org", "google.com"]
         for l in all_links:
@@ -489,30 +504,103 @@ class ResumeParserService:
 
         return experiences
 
-    @staticmethod
-    def parse_education_block(block: str) -> List[Dict[str, Any]]:
+    @classmethod
+    def separate_education_and_certifications(cls, block: str) -> Tuple[str, List[str]]:
+        cert_trigger_regex = r'(?:Microsoft\s+Certified[^\n]*|AWS\s+Cloud[^\n]*|Programming\s+in\s+Python[^\n]*|Cisco\s+Ethical[^\n]*|Azure\s+AI[^\n]*|Ethical\s+Hacker[^\n]*|Google\s+Cloud\s+Certified[^\n]*|CompTIA[^\n]*|Red\s+Hat[^\n]*|RHCSA[^\n]*|CKA[^\n]*|CKAD[^\n]*)'
+        degree_regex = r'\b(m\.?\s*sc\.?|b\.?\s*sc\.?|m\.?\s*tech\.?|b\.?\s*tech\.?|b\.?\s*e\.?|m\.?\s*e\.?|bca|mca|bba|mba|bachelor(?:\'s)?|master(?:\'s)?|ph\.?d|doctorate|diploma|associate(?:\'s)?|higher secondary|hsc|ssc)\b'
+        
+        edu_lines = []
+        certs = []
+        for line in block.split('\n'):
+            l = line.strip()
+            if not l:
+                continue
+            m = re.search(cert_trigger_regex, l, re.I)
+            if m:
+                cert_part = m.group(0).strip()
+                certs.append(cert_part)
+                l_no_cert = l[:m.start()].strip() + ' ' + l[m.end():].strip()
+                l_no_cert = l_no_cert.strip()
+                if l_no_cert:
+                    edu_lines.append(l_no_cert)
+            elif any(c in l.lower() for c in ['certified', 'certification', 'practitioner', 'ethical hacker', 'coursera', 'udemy']) and not re.search(degree_regex, l, re.I):
+                certs.append(l)
+            else:
+                edu_lines.append(l)
+        return '\n'.join(edu_lines), certs
+
+    @classmethod
+    def parse_education_block(cls, block: str) -> List[Dict[str, Any]]:
         educations = []
         if not block.strip():
             return educations
 
-        for line in block.strip().split('\n'):
-            line = line.strip()
-            if not line:
-                continue
-            years = re.findall(r'\b(20\d\d|19\d\d)\b', line)
-            start_y = years[0] if len(years) > 1 else (years[0] if years else '')
-            end_y = years[1] if len(years) > 1 else (years[0] if years else '')
-            line_no_year = re.sub(r'\b(20\d\d|19\d\d)\s*[-–—]\s*(?:20\d\d|19\d\d|Present)\b|\b(20\d\d|19\d\d)\b', '', line).strip(' ,-–—')
-            parts = [p.strip() for p in line_no_year.split(',') if p.strip()]
-            degree = parts[0] if parts else line_no_year
-            institution = ', '.join(parts[1:]) if len(parts) > 1 else (parts[0] if parts else 'University')
+        clean_block, _ = cls.separate_education_and_certifications(block)
+        lines = [l.strip() for l in clean_block.split('\n') if l.strip()]
+
+        degree_regex = r'\b(m\.?\s*sc\.?|b\.?\s*sc\.?|m\.?\s*tech\.?|b\.?\s*tech\.?|b\.?\s*e\.?|m\.?\s*e\.?|bca|mca|bba|mba|bachelor(?:\'s)?|master(?:\'s)?|ph\.?d|doctorate|diploma|associate(?:\'s)?|higher secondary|hsc|ssc)\b'
+        year_range_regex = r'\b(20\d\d|19\d\d)\s*[-–—]\s*(?:(20\d\d|19\d\d)|Present)\b'
+        year_single_regex = r'\b(20\d\d|19\d\d)\b'
+
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+            m_range = re.search(year_range_regex, line, re.I)
+            m_single = re.findall(year_single_regex, line)
+            start_y = ''
+            end_y = ''
+            if m_range:
+                start_y = m_range.group(1)
+                end_y = m_range.group(2) or ''
+            elif m_single:
+                start_y = m_single[0]
+                end_y = m_single[1] if len(m_single) > 1 else m_single[0]
+
+            line_clean = re.sub(year_range_regex, '', line, flags=re.I)
+            line_clean = re.sub(year_single_regex, '', line_clean).strip(' ,-–—')
+
+            has_degree = bool(re.search(degree_regex, line_clean, re.I))
+
+            degree = ''
+            institution = ''
+            if ',' in line_clean and has_degree:
+                parts = [p.strip() for p in line_clean.split(',') if p.strip()]
+                degree = parts[0]
+                institution = ', '.join(parts[1:])
+            elif has_degree:
+                degree = line_clean
+                if i + 1 < len(lines):
+                    next_line = lines[i + 1].strip()
+                    next_has_degree = bool(re.search(degree_regex, next_line, re.I))
+                    next_has_years = bool(re.search(year_single_regex, next_line))
+                    if not next_has_degree and not next_has_years:
+                        institution = next_line
+                        i += 1
+            else:
+                if educations and not educations[-1]['institution']:
+                    educations[-1]['institution'] = line_clean
+                    i += 1
+                    continue
+                else:
+                    degree = line_clean
+                    institution = 'University'
+
+            if not degree:
+                degree = line_clean or 'Computer Science'
+            if not institution:
+                institution = 'University'
+
+            field_of_study = 'Computer Science' if any(w in (degree + ' ' + institution).lower() for w in ['computer', 'cs', 'it', 'software', 'information']) else 'Engineering'
+
             educations.append({
                 'degree': degree,
                 'institution': institution,
-                'field_of_study': 'Computer Science' if 'computer' in degree.lower() or 'it' in degree.lower() else 'Engineering',
+                'field_of_study': field_of_study,
                 'start_year': start_y,
                 'end_year': end_y
             })
+            i += 1
+
         return educations
 
     @staticmethod
@@ -521,67 +609,120 @@ class ResumeParserService:
         if not block.strip():
             return projects
 
-        raw_lines = [l.strip() for l in block.split('\n') if l.strip()]
-        current_project = None
+        lines = [l.strip() for l in block.split('\n') if l.strip()]
         bullet_prefix_regex = r'^[•\*\-\(cid:127\)▪\–✓\d+\.]+\s*'
 
-        for line in raw_lines:
+        known_tech_tokens = {
+            'python', 'go', 'golang', 'linux', 'kvm', 'docker', 'kubernetes', 'k8s', 'helm',
+            'aws', 'azure', 'gcp', 'terraform', 'ansible', 'jenkins', 'git', 'github', 'gitlab',
+            'rest', 'api', 'apis', 'novnc', 'vnc', 'wireguard', 'vpn', 'networking', 'automation',
+            'ext4', 'ntfs', 'zfs', 'btrfs', 'node', 'nodejs', 'node.js', 'react', 'next.js',
+            'express', 'fastapi', 'flask', 'django', 'bash', 'shell', 'powershell', 'java',
+            'c++', 'c#', 'sql', 'mysql', 'postgresql', 'postgres', 'mongodb', 'redis', 'elasticsearch',
+            'prometheus', 'grafana', 'datadog', 'elk', 'splunk', 'ipam', 'tcp/ip', 'dns', 'vlan',
+            'ci/cd', 'gitops', 'argocd', 'devops', 'iaas', 'paas', 'saas'
+        }
+
+        action_verbs = {
+            'built', 'designed', 'developed', 'implemented', 'created', 'deployed', 'architected',
+            'automated', 'configured', 'integrated', 'monitored', 'maintained', 'led', 'formulated',
+            'engineered', 'administered', 'supported', 'reduced', 'wrote', 'handled', 'tested',
+            'resolved', 'ensured', 'optimized', 'scaled', 'provided', 'collaborated', 'spearheaded',
+            'orchestrated', 'established', 'managed', 'cutting', 'tracking', 'diagnosing', 'hardened'
+        }
+
+        def check_tech_stack_line(line_str: str) -> bool:
+            c = line_str.strip()
+            if re.match(r'^(?:tech(?:\s+stack)?|technologies|tools|built with|stack)\s*:\s*', c, re.I):
+                return True
+            tokens = [p.strip() for p in re.split(r'[,|/•]', c) if p.strip()]
+            if len(tokens) >= 2:
+                tech_count = sum(1 for p in tokens if any(token in p.lower().split() or p.lower() == token for token in known_tech_tokens))
+                if tech_count >= len(tokens) * 0.5:
+                    return True
+            return False
+
+        current_proj = None
+        i = 0
+        while i < len(lines):
+            line = lines[i]
             is_bullet = bool(re.match(bullet_prefix_regex, line))
-            clean_text = re.sub(bullet_prefix_regex, '', line).strip()
-            if not clean_text:
+            clean = re.sub(bullet_prefix_regex, '', line).strip()
+            if not clean:
+                i += 1
                 continue
 
-            # Detect new project header
-            is_header = False
-            if not is_bullet:
-                if '|' in clean_text or ('(' in clean_text and ')' in clean_text and any(t in clean_text.lower() for t in ['python', 'linux', 'go', 'kvm', 'docker', 'api', 'react', 'node'])):
-                    is_header = True
-                elif any(p.lower() in clean_text.lower() for p in [
-                    "incremental backup", "hypervisor management", "private vm access", 
-                    "slide scribe", "stream cvs", "disaster recovery"
-                ]):
-                    is_header = True
-                elif len(clean_text.split()) <= 7 and not clean_text.lower().startswith(('tech stack', 'technologies', 'tools', 'designed', 'built', 'developed', 'deployed')):
-                    is_header = True
+            first_word = clean.split()[0].lower().rstrip(':,.;')
+            ends_with_terminal = clean.endswith(('.', ';', '!'))
+            is_action_verb = first_word in action_verbs
+            is_tech = check_tech_stack_line(clean)
 
-            if is_header:
-                if current_project:
-                    projects.append(current_project)
+            # Check for pipe header e.g. "Project Name | Tech Stack"
+            is_pipe_header = False
+            if '|' in clean and not is_bullet:
+                parts = clean.split('|', 1)
+                p_name = parts[0].strip()
+                if len(p_name.split()) <= 10 and not p_name.lower().startswith(('problem:', 'result:', 'implementation:', 'engineering:')):
+                    is_pipe_header = True
 
-                name = clean_text
-                tech_stack = []
-                if '|' in clean_text:
-                    parts = [p.strip() for p in clean_text.split('|', 1)]
-                    name = parts[0]
-                    tech_stack = [t.strip() for t in parts[1].split(',') if t.strip()]
-                elif '(' in clean_text and ')' in clean_text:
-                    m = re.search(r'^(.*?)\s*\((.*?)\)', clean_text)
-                    if m:
-                        name = m.group(1).strip()
-                        tech_stack = [t.strip() for t in m.group(2).split(',') if t.strip()]
+            # Check for standalone project header
+            is_standalone_header = False
+            if not is_pipe_header and not is_bullet and not ends_with_terminal and not is_action_verb and not is_tech:
+                words = clean.split()
+                if 2 <= len(words) <= 10 and clean[0].isupper():
+                    if i + 1 < len(lines):
+                        next_line = lines[i + 1].strip()
+                        next_clean = re.sub(bullet_prefix_regex, '', next_line).strip()
+                        if check_tech_stack_line(next_clean) or bool(re.match(bullet_prefix_regex, next_line)) or next_clean.split()[0].lower().rstrip(':,.;') in action_verbs:
+                            is_standalone_header = True
+                    else:
+                        is_standalone_header = True
 
-                current_project = {
+            if is_pipe_header or is_standalone_header:
+                if current_proj:
+                    projects.append(current_proj)
+
+                if is_pipe_header:
+                    parts = clean.split('|', 1)
+                    name = parts[0].strip()
+                    tech_raw = parts[1].strip()
+                    techs = [t.strip() for t in re.split(r'[,|/]', tech_raw) if t.strip()]
+                else:
+                    name = clean
+                    techs = []
+
+                current_proj = {
                     'name': name,
-                    'technologies': tech_stack,
+                    'technologies': techs,
                     'description': '',
                     'highlights': []
                 }
-            elif current_project:
-                # Check for Tech Stack line
-                if re.match(r'^(?:tech(?:\s+stack)?|technologies|tools)\s*:\s*', clean_text, re.I):
-                    ts_str = re.sub(r'^(?:tech(?:\s+stack)?|technologies|tools)\s*:\s*', '', clean_text, flags=re.I)
-                    current_project['technologies'] = [t.strip() for t in re.split(r'[,|/]', ts_str) if t.strip()]
+                i += 1
+                continue
+
+            if current_proj:
+                if is_tech and not current_proj['technologies']:
+                    ts_str = re.sub(r'^(?:tech(?:\s+stack)?|technologies|tools|built with|stack)\s*:\s*', '', clean, flags=re.I)
+                    current_proj['technologies'] = [t.strip() for t in re.split(r'[,|/]', ts_str) if t.strip()]
                 else:
                     if is_bullet:
-                        current_project['highlights'].append(clean_text)
+                        current_proj['highlights'].append(clean)
                     else:
-                        if current_project['highlights'] and not current_project['highlights'][-1].endswith(('.', ';', '!')):
-                            current_project['highlights'][-1] += " " + clean_text
-                        elif len(clean_text) > 10:
-                            current_project['highlights'].append(clean_text)
+                        if not current_proj['highlights']:
+                            current_proj['highlights'].append(clean)
+                        else:
+                            last_hl = current_proj['highlights'][-1]
+                            if not last_hl.endswith(('.', ';', '!')) or clean[0].islower():
+                                current_proj['highlights'][-1] += ' ' + clean
+                            elif is_action_verb or len(clean) > 20:
+                                current_proj['highlights'].append(clean)
+                            else:
+                                current_proj['highlights'][-1] += ' ' + clean
 
-        if current_project:
-            projects.append(current_project)
+            i += 1
+
+        if current_proj:
+            projects.append(current_proj)
 
         for p in projects:
             if not p['description'] and p['highlights']:
@@ -596,28 +737,66 @@ class ResumeParserService:
         certs = []
         if not block.strip():
             return certs
+        seen_names = set()
         for line in block.strip().split('\n'):
             line = re.sub(r'^[•\*\-\(cid:127\)▪\–✓\d+\.]+\s*', '', line).strip()
             if len(line) < 3:
                 continue
 
-            # Extract any URL / link in the certification line
-            url_m = re.search(r'https?://[^\s<>"\')]+', line)
-            verification_url = url_m.group(0) if url_m else ""
-            line_no_url = re.sub(r'https?://[^\s<>"\')]+', '', line).strip(' ,|-–—')
+            url_m = re.search(r'https?://[^\s<>\"\')]+', line)
+            verification_url = url_m.group(0) if url_m else ''
+            line_no_url = re.sub(r'https?://[^\s<>\"\')]+', '', line).strip(' ,|-–—')
+            line_no_url = re.sub(r'\s*\((?:verify|verified|credential|view)\)\s*', '', line_no_url, flags=re.I).strip()
 
-            parts = [p.strip() for p in re.split(r'[-–—|,]', line_no_url) if p.strip()]
-            name = parts[0] if parts else line_no_url
-            issuer = parts[1] if len(parts) > 1 else ("Microsoft" if "azure" in name.lower() else ("Amazon" if "aws" in name.lower() else ("Cisco" if "cisco" in name.lower() else "Industry Authority")))
+            parts = [p.strip() for p in re.split(r'[-–—|:]', line_no_url) if p.strip()]
+            name = line_no_url
+            issuer = 'Industry Authority'
+            line_lower = line_no_url.lower()
+
+            if 'microsoft' in line_lower or 'azure' in line_lower:
+                issuer = 'Microsoft'
+                if len(parts) > 1 and 'microsoft' in parts[0].lower():
+                    name = ': '.join(parts[1:]).strip()
+                elif len(parts) > 1 and 'microsoft' in parts[-1].lower():
+                    name = parts[0].strip()
+            elif 'aws' in line_lower or 'amazon' in line_lower:
+                issuer = 'AWS'
+                if len(parts) > 1 and any(w in parts[-1].lower() for w in ['aws', 'amazon']):
+                    name = parts[0].strip()
+            elif 'coursera' in line_lower:
+                issuer = 'Coursera'
+                if len(parts) > 1 and 'coursera' in parts[-1].lower():
+                    name = parts[0].strip()
+            elif 'cisco' in line_lower:
+                issuer = 'Cisco'
+                if len(parts) > 1 and 'cisco' in parts[-1].lower():
+                    name = parts[0].strip()
+                elif line_no_url.lower().startswith('cisco'):
+                    name = re.sub(r'^cisco\s*', '', line_no_url, flags=re.I).strip()
+            elif 'google' in line_lower or 'gcp' in line_lower:
+                issuer = 'Google'
+                if len(parts) > 1 and 'google' in parts[-1].lower():
+                    name = parts[0].strip()
+            elif len(parts) > 1:
+                name = parts[0]
+                issuer = parts[1]
+
+            name = re.sub(r'^(?:microsoft\s+certified\s*:\s*)', '', name, flags=re.I).strip()
+            issuer = re.sub(r'\(.*?\)', '', issuer).strip()
+
             year_m = re.search(r'\b(20\d\d)\b', line)
-            issue_date = year_m.group(1) if year_m else ""
-            certs.append({
-                "name": name,
-                "issuer": issuer,
-                "issue_date": issue_date,
-                "credential_id": "",
-                "credential_url": verification_url
-            })
+            issue_date = year_m.group(1) if year_m else ''
+
+            norm_key = name.lower()
+            if norm_key not in seen_names:
+                seen_names.add(norm_key)
+                certs.append({
+                    'name': name,
+                    'issuer': issuer,
+                    'issue_date': issue_date,
+                    'credential_id': '',
+                    'credential_url': verification_url
+                })
         return certs
 
     async def parse_and_structure_resume(self, raw_text: str, file_path: Optional[str] = None) -> Dict[str, Any]:
@@ -639,9 +818,16 @@ class ResumeParserService:
         contact = self.parse_contact_deep(raw_text, hyperlinks)
         skills = self.extract_skills_dual_source(raw_text, sections.get("skills", ""))
         experiences = self.parse_experience_block(sections.get("experience", ""))
-        educations = self.parse_education_block(sections.get("education", ""))
+        
+        # Education and certifications separation
+        clean_edu, leaked_certs = self.separate_education_and_certifications(sections.get("education", ""))
+        educations = self.parse_education_block(clean_edu)
         projects = self.parse_projects_block(sections.get("projects", ""))
-        certifications = self.parse_certifications_block(sections.get("certifications", ""))
+        
+        cert_raw = sections.get("certifications", "")
+        if leaked_certs:
+            cert_raw = cert_raw + "\n" + "\n".join(leaked_certs)
+        certifications = self.parse_certifications_block(cert_raw)
 
         # Derive headline from resume text
         headline = ""

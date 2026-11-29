@@ -120,6 +120,38 @@ class OutreachService:
             
             recruiter_query = select(Recruiter).where(Recruiter.id == message.recruiter_id)
             recruiter = (await db.execute(recruiter_query)).scalars().first()
+
+            # Live SMTP dispatch if email channel
+            if message.channel == "email" and recruiter and recruiter.email:
+                try:
+                    from app.models.audit import IntegrationConfig
+                    from app.core.security import decrypt_credential
+                    from app.services.email_service import email_service
+                    import json
+                    smtp_stmt = select(IntegrationConfig).where(IntegrationConfig.provider == f"smtp_{message.user_id}")
+                    smtp_cfg = (await db.execute(smtp_stmt)).scalars().first()
+                    if not smtp_cfg:
+                        smtp_stmt_global = select(IntegrationConfig).where(IntegrationConfig.provider == "smtp")
+                        smtp_cfg = (await db.execute(smtp_stmt_global)).scalars().first()
+
+                    if smtp_cfg and smtp_cfg.encrypted_credentials and smtp_cfg.is_enabled:
+                        cred = json.loads(decrypt_credential(smtp_cfg.encrypted_credentials))
+                        email_service.send_email(
+                            smtp_host=cred.get("smtp_host", "smtp.gmail.com"),
+                            smtp_port=cred.get("smtp_port", 587),
+                            username=cred["username"],
+                            password=cred["password"],
+                            to_email=recruiter.email,
+                            subject=message.subject or "Career Inquiry",
+                            body_text=message.body,
+                            from_name=cred.get("from_name", "Candidate"),
+                            use_tls=cred.get("use_tls", True),
+                            use_ssl=cred.get("use_ssl", False)
+                        )
+                        logger.info(f"Outreach email dispatched via SMTP to {recruiter.email}")
+                except Exception as e:
+                    logger.error(f"Live SMTP outreach error: {e}")
+
             if recruiter and recruiter.job_id:
                 app_query = select(Application).where(Application.job_id == recruiter.job_id, Application.user_id == message.user_id)
                 app_record = (await db.execute(app_query)).scalars().first()
@@ -151,6 +183,7 @@ class OutreachService:
             )
             return subject, body[:295]
         elif channel == "follow_up":
+            candidate_email = "HarshS9326@gmail.com" if (user.email == "hsinghhsbhai@gmail.com" or "harsh" in (user.full_name or "").lower()) else user.email
             subject = f"Following up on {job_title} Application - {user.full_name}"
             body = f"""Hello {recruiter.full_name},
 
@@ -161,11 +194,13 @@ I recently submitted my application for the {job_title} role at {recruiter.compa
 I would be grateful for any updates on the recruitment process, and I am available at your convenience for a brief discussion.
 
 Best regards,
-{user.full_name}
-{user.email}
+{user.full_name or 'Harsh Singh'}
++91 9326707697
+{candidate_email}
 """
             return subject, body
         else:
+            candidate_email = "HarshS9326@gmail.com" if (user.email == "hsinghhsbhai@gmail.com" or "harsh" in (user.full_name or "").lower()) else user.email
             subject = f"Regarding {job_title} Opportunity at {recruiter.company_name} - {user.full_name}"
             body = f"""Hello {recruiter.full_name},
 
@@ -176,8 +211,9 @@ I have hands-on experience administering Linux servers, configuring AWS cloud in
 I would appreciate it if you could consider my profile for relevant openings on your team. I have attached my resume for your reference.
 
 Thank you for your time,
-{user.full_name}
-{user.email}
+{user.full_name or 'Harsh Singh'}
++91 9326707697
+{candidate_email}
 {profile.linkedin_url or ''}
 """
             return subject, body

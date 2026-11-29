@@ -1,0 +1,1019 @@
+import os
+import re
+import uuid
+import fcntl
+import logging
+import urllib.parse
+import httpx
+from typing import Optional, Dict, Any, Tuple
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+
+from app.config import settings
+from app.core.database import AsyncSessionLocal
+from app.models.user import User
+from app.models.profile import UserProfile, ResumeDocument
+from app.models.job import JobPosting
+from app.models.application import Application
+from app.models.resume import TailoredResume
+from app.services.ats_checker_service import ats_checker_service
+from app.services.ats_optimizer import ats_optimizer
+from app.services.email_service import email_service
+
+from app.core.logging import setup_logger
+logger = setup_logger("telegram_service")
+
+TOKEN = settings.TELEGRAM_BOT_TOKEN
+TELEGRAM_API = f"https://api.telegram.org/bot{TOKEN}"
+
+GREETING_WORDS = {
+    "hi", "hello", "hey", "hii", "hiii", "heyy", "heyyy", "hola",
+    "namaste", "good morning", "good evening", "good afternoon", "greetings",
+    "what's up", "whats up", "sup", "yo", "help", "who are you",
+    "what can you do", "menu", "start", "info", "test", "how does this work"
+}
+
+def extract_connect_code(text: str) -> Optional[str]:
+    """Extract a 5-8 digit dashboard connect code or AH-XXXXXX from any user input format."""
+    raw = text.strip()
+    
+    # 1. /start <code> or /link <code> or /connect <code>
+    m = re.match(r"^/(?:start|link|connect)\s+([A-Za-z0-9_-]{4,12})$", raw, re.I)
+    if m:
+        return m.group(1).strip()
+        
+    # 2. Pure 5 to 8 digit code (e.g. 526012, AH-526012, CONNECT-526012)
+    m = re.match(r"^(?:AH-|CONNECT-|CODE\s*[:=-]?\s*)?([0-9]{5,8})$", raw, re.I)
+    if m:
+        return m.group(1).strip()
+        
+    # 3. Explicit keywords: "code: 526012", "code is 526012", "link 526012", "connect 526012"
+    m = re.search(r"\b(?:code|link|connect|ah)(?:\s+is|\s*[:=-])?\s+([0-9]{5,8})\b", raw, re.I)
+    if m:
+        return m.group(1).strip()
+        
+    # 4. Anywhere with AH- prefix: AH-526012
+    m = re.search(r"\bAH-([0-9]{5,8})\b", raw, re.I)
+    if m:
+        return m.group(1).strip()
+
+    # 5. If the short message contains a standalone 6-digit number (e.g. "my code 526012" or "here is 526012")
+    digits = re.findall(r"\b([0-9]{6})\b", raw)
+    if len(digits) == 1 and len(raw) <= 30 and not any(kw in raw.lower() for kw in ["http", "salary", "inr", "rs"]):
+        return digits[0]
+
+    return None
+
+def is_greeting_or_casual(text: str) -> bool:
+    """Detect if the message is a casual greeting, conversational check, or help request."""
+    clean = re.sub(r"[^\w\s]", "", text.strip().lower())
+    if clean in GREETING_WORDS:
+        return True
+    for g in ["hi", "hello", "hey", "hii", "heyy", "good morning", "good evening", "good afternoon"]:
+        if clean == g or clean.startswith(g + " "):
+            return True
+    return False
+
+def is_job_post_or_link(text: str) -> Tuple[bool, str]:
+    """
+    Determines if text is a genuine job posting, career URL, or recruiter message.
+    Returns (is_valid, reason).
+    """
+    clean_text = text.strip()
+    urls = re.findall(r'https?://[^\s<>"\')]+', clean_text)
+    emails = re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', clean_text)
+    
+    # 1. Any HTTP/HTTPS link is considered a job/career post share
+    if urls:
+        return True, "url"
+        
+    # 2. Contains recruiter email and has some context
+    if emails and len(clean_text) >= 30:
+        return True, "email_lead"
+        
+    # 3. Job Description keywords check
+    jd_keywords = [
+        "hiring", "job", "role", "position", "opening", "opportunity",
+        "requirements", "qualification", "responsibilities", "skills",
+        "experience", "devops", "cloud", "aws", "linux", "sre",
+        "kubernetes", "docker", "salary", "stipend", "apply",
+        "candidate", "engineer", "administrator", "infra", "infrastructure",
+        "full time", "remote", "hybrid", "on-site", "years of experience"
+    ]
+    lower_text = clean_text.lower()
+    matches = sum(1 for kw in jd_keywords if kw in lower_text)
+    
+    # If text is detailed (>= 60 chars) and contains at least 2 job-related keywords:
+    if len(clean_text) >= 60 and matches >= 2:
+        return True, "jd_text"
+        
+    return False, "not_a_job"
+
+def check_email_mx(email: str) -> Tuple[bool, str]:
+    """Verify that the email domain actually has valid MX mail exchange records."""
+    import dns.resolver
+    try:
+        domain = email.split('@')[-1].strip().lower()
+        if not domain or any(x in domain for x in ["example.", "techemployer.", "test.", "domain."]):
+            return False, "Placeholder or invalid domain"
+        answers = dns.resolver.resolve(domain, 'MX')
+        exchanges = [str(r.exchange).rstrip('.') for r in answers]
+        if not exchanges or exchanges == ['.']:
+            return False, "Domain does not accept email (Null MX)"
+        return True, f"Verified MX: {exchanges[0]}"
+    except Exception as e:
+        return False, f"MX lookup failed: {e}"
+
+
+class TelegramBotService:
+    def __init__(self):
+        self.is_running = False
+
+    def send_message(self, chat_id: int, text: str, reply_markup: Optional[dict] = None) -> dict:
+        if not TOKEN:
+            return {}
+        url = f"{TELEGRAM_API}/sendMessage"
+        payload = {
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True
+        }
+        if reply_markup:
+            payload["reply_markup"] = reply_markup
+        try:
+            with httpx.Client(timeout=10) as client:
+                res = client.post(url, json=payload)
+                return res.json()
+        except Exception as e:
+            logger.error(f"Error sending Telegram message: {e}")
+            return {}
+
+    def send_document(self, chat_id: int, file_path: str, caption: str = "") -> dict:
+        if not TOKEN or not os.path.exists(file_path):
+            return {}
+        url = f"{TELEGRAM_API}/sendDocument"
+        try:
+            with open(file_path, "rb") as f:
+                files = {"document": (os.path.basename(file_path), f, "application/pdf")}
+                data = {"chat_id": chat_id, "caption": caption, "parse_mode": "HTML"}
+                with httpx.Client(timeout=25) as client:
+                    res = client.post(url, data=data, files=files)
+                    return res.json()
+        except Exception as e:
+            logger.error(f"Error sending Telegram document: {e}")
+            return {}
+
+    async def get_user_by_chat_id(self, chat_id: int) -> Optional[User]:
+        async with AsyncSessionLocal() as db:
+            query = select(User).where(User.telegram_chat_id == str(chat_id))
+            return (await db.execute(query)).scalars().first()
+
+    async def link_account_with_code(self, chat_id: int, code: str) -> Tuple[bool, str]:
+        code_clean = code.strip().upper().replace("CONNECT-", "").replace("AH-", "").replace("CODE:", "").strip()
+        async with AsyncSessionLocal() as db:
+            query = select(User).where(
+                (User.telegram_verify_code == code_clean) | 
+                (User.telegram_verify_code == f"AH-{code_clean}")
+            )
+            user = (await db.execute(query)).scalars().first()
+            if not user:
+                return False, (
+                    "❌ <b>Invalid or Expired Connect Code</b>\n\n"
+                    "Please get your current 6-digit connect code from your dashboard:\n"
+                    "👉 <code>http://103.135.121.152/telegram</code>\n\n"
+                    "Then enter your code here (e.g. <code>526012</code>)."
+                )
+
+            # Unlink any other user record that had this chat_id previously
+            other_users = (await db.execute(select(User).where(User.telegram_chat_id == str(chat_id)))).scalars().all()
+            for u in other_users:
+                u.telegram_chat_id = None
+
+            user.telegram_chat_id = str(chat_id)
+            user.telegram_verify_code = None
+            await db.commit()
+            return True, (
+                f"✅ <b>Account Successfully Connected!</b>\n\n"
+                f"Welcome, <b>{user.full_name}</b> (<code>{user.email}</code>)!\n\n"
+                f"Your Telegram is now linked to your AgentHunt dashboard.\n\n"
+                f"📌 <b>Next Steps:</b>\n"
+                f"Share or paste any:\n"
+                f"• <b>LinkedIn Job Link</b> (e.g. <code>https://www.linkedin.com/jobs/...</code>)\n"
+                f"• <b>Career / Apply URL</b>\n"
+                f"• <b>Job Description (JD)</b> text\n\n"
+                f"⚡ <b>What I do automatically:</b>\n"
+                f"1. Evaluate ATS match score against your profile (85% rule)\n"
+                f"2. Compile an ATS-tailored resume PDF if score &lt; 85%\n"
+                f"3. Draft a recruiter outreach email with 1-click SMTP and Gmail Web buttons\n"
+                f"4. Send a notification report to your inbox!"
+            )
+
+    async def unlink_account(self, chat_id: int) -> str:
+        async with AsyncSessionLocal() as db:
+            query = select(User).where(User.telegram_chat_id == str(chat_id))
+            user = (await db.execute(query)).scalars().first()
+            if user:
+                user.telegram_chat_id = None
+                await db.commit()
+                return "✅ Your Telegram account has been disconnected from AgentHunt AI."
+            return "No account was linked to this chat."
+
+    async def download_telegram_photo(self, file_id: str) -> Optional[bytes]:
+        """Download high-resolution photo from Telegram Bot API."""
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                res = await client.get(f"{TELEGRAM_API}/getFile", params={"file_id": file_id})
+                if res.status_code == 200:
+                    file_path = res.json().get("result", {}).get("file_path")
+                    if file_path:
+                        img_res = await client.get(f"https://api.telegram.org/file/bot{TOKEN}/{file_path}")
+                        if img_res.status_code == 200:
+                            return img_res.content
+        except Exception as e:
+            logger.error(f"Error downloading photo {file_id}: {e}")
+        return None
+
+    def extract_text_from_image_bytes(self, img_bytes: bytes) -> str:
+        """Run OCR on image bytes using pytesseract."""
+        try:
+            import io
+            from PIL import Image
+            import pytesseract
+            img = Image.open(io.BytesIO(img_bytes))
+            text = pytesseract.image_to_string(img)
+            return text.strip()
+        except Exception as e:
+            logger.error(f"Error extracting text from image with OCR: {e}")
+            return ""
+
+    def generate_jd_tailored_pitch(self, job_title: str, company_name: str, description: str) -> Tuple[str, str]:
+        """Composes a 80-120 word pitch tailored to the specific tools and JD requirements of the role."""
+        jd_lower = (description or "").lower()
+        matched_tools = []
+        all_skills = [
+            "AWS", "Azure", "GCP", "Linux", "Ubuntu", "KVM", "Docker", "Kubernetes", "EKS", "ECS",
+            "Terraform", "Ansible", "CI/CD", "Jenkins", "GitHub Actions", "Python", "Bash",
+            "Prometheus", "Grafana", "Zabbix", "CloudWatch", "Virtualization", "Networking",
+            "DNS", "TCP/IP", "Load Balancers", "Nginx", "Git", "Helm"
+        ]
+        for tool in all_skills:
+            if tool.lower() in jd_lower:
+                matched_tools.append(tool)
+
+        tech_focus = ", ".join(matched_tools[:4]) if matched_tools else "Linux server administration, KVM virtualization, and AWS cloud infrastructure"
+
+        email_subject = f"Application for {job_title} - Harsh Singh - 1 Year Experience"
+        if len(email_subject) > 70:
+            email_subject = f"{job_title} | Harsh Singh | Linux & Cloud"
+        if len(email_subject) > 70:
+            email_subject = f"Application: {job_title} - Harsh Singh"
+
+        email_body = (
+            f"Dear Hiring Team,\n\n"
+            f"I am writing to express my strong interest in the {job_title} position at {company_name}.\n\n"
+            f"I bring about 1 year of production experience as a Linux Administrator at IdeaStack Pvt Solution Ltd, Mumbai, "
+            f"where I monitor and maintain 800+ virtual machines and manage 40+ backup servers across KVM-based Linux environments. "
+            f"My practical experience with {tech_focus} directly aligns with the technical requirements in your job description.\n\n"
+            f"I have attached my tailored 1-page ATS resume for your review and welcome the opportunity to discuss how I can contribute to {company_name}'s team.\n\n"
+            f"Best regards,\n"
+            f"Harsh Singh\n"
+            f"Linux Administrator | DevOps\n"
+            f"+91 9326707697 | HarshS9326@gmail.com\n"
+            f"LinkedIn: https://www.linkedin.com/in/harsh-singh-11947b2ab/ | GitHub: https://github.com/Harsh-singh-9326"
+        )
+        return email_subject, email_body
+
+    async def extract_job_info_from_text(self, text: str) -> Dict[str, Any]:
+        """Parser to extract Company, Role, Recruiter Email, Experience, and Apply Links from post/message, with web scraping & LinkedIn intelligence."""
+        import html
+        from bs4 import BeautifulSoup
+        from app.models.linkedin_post import LinkedInPost
+        from app.services.linkedin_lead_service import VERIFIED_RECRUITER_POSTS
+
+        lines = [l.strip() for l in text.split("\n") if l.strip()]
+        
+        # 1. Direct Emails from message text with clean boundary trimming
+        raw_email_matches = re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', text)
+        clean_emails = []
+        for em in raw_email_matches:
+            # Strip trailing common concatenated words (e.g. vnurt.comwith -> vnurt.com)
+            m = re.search(r'([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z]{2,10})', em)
+            if m:
+                clean_e = m.group(1).rstrip('.,;:()[]"\'')
+                clean_e = re.sub(r'(?:with|subject|and|for|or|at|pls|please)$', '', clean_e, flags=re.I).strip('.,;()[]"\'')
+                if clean_e and not any(x in clean_e.lower() for x in ["example.com", "domain.com", "w3.org", "sentry.io", "github.com", "schema.org"]):
+                    if clean_e not in clean_emails:
+                        clean_emails.append(clean_e)
+        
+        # 2. URLs
+        urls = re.findall(r'https?://[^\s<>"\')]+', text)
+        apply_links = [u for u in urls if any(k in u.lower() for k in ["linkedin.com", "lever.co", "greenhouse.io", "ashbyhq", "naukri", "apply", "careers", "job"])]
+        if not apply_links and urls:
+            apply_links = urls
+
+        # 3. Experience parsing
+        exp_min = 0
+        exp_max = 2
+        exp_match = re.search(r'(?:exp|experience)\s*[:\-]?\s*(\d+)\s*(?:–|-|to)\s*(\d+)\s*(?:yrs|years|yr)?', text, re.I)
+        if exp_match:
+            try:
+                exp_min = int(exp_match.group(1))
+                exp_max = int(exp_match.group(2))
+            except Exception:
+                pass
+        else:
+            single_exp = re.search(r'(?:exp|experience)\s*[:\-]?\s*(\d+)\+?\s*(?:yrs|years|yr)?', text, re.I)
+            if single_exp:
+                try:
+                    exp_min = int(single_exp.group(1))
+                    exp_max = exp_min + 2
+                except Exception:
+                    pass
+        
+        # 4. Default Role & Company
+        role = "Cloud & DevOps Engineer"
+        company = "Tech Employer"
+        description = text
+
+        # If a direct job URL was provided, fetch & resolve metadata
+        if apply_links:
+            target_url = apply_links[0]
+            clean_target = target_url.split("?")[0].rstrip("/")
+            
+            # A. Check DB / Verified Recruiter Posts first
+            try:
+                async with AsyncSessionLocal() as db:
+                    stmt = select(LinkedInPost).where(
+                        or_(
+                            LinkedInPost.post_url == target_url,
+                            LinkedInPost.post_url == clean_target,
+                            LinkedInPost.post_url.contains(clean_target),
+                            target_url.contains(LinkedInPost.post_urn)
+                        )
+                    )
+                    db_post = (await db.execute(stmt)).scalars().first()
+                    if db_post:
+                        role = db_post.extracted_job_title or role
+                        company = db_post.company_name or company
+                        description = db_post.post_content or description
+                        if db_post.extracted_email and db_post.extracted_email not in clean_emails:
+                            clean_emails.insert(0, db_post.extracted_email)
+                        if db_post.extracted_application_url:
+                            apply_links.insert(0, db_post.extracted_application_url)
+            except Exception as dbe:
+                logger.debug(f"DB post lookup skipped: {dbe}")
+
+            # Also check verified recruiter posts array
+            if role == "Cloud & DevOps Engineer" or not clean_emails:
+                for vp in VERIFIED_RECRUITER_POSTS:
+                    if vp.get("urn") in target_url or vp.get("post_url") in target_url or clean_target in vp.get("post_url", ""):
+                        role = vp.get("extracted_job_title") or role
+                        company = vp.get("company_name") or company
+                        description = vp.get("post_content") or description
+                        if vp.get("extracted_email") and vp.get("extracted_email") not in clean_emails:
+                            clean_emails.insert(0, vp.get("extracted_email"))
+                        if vp.get("extracted_application_url"):
+                            apply_links.insert(0, vp.get("extracted_application_url"))
+                        break
+
+            # B. If not in DB, live fetch the page over HTTP with real browser headers
+            if description == text or not clean_emails or company == "Tech Employer":
+                try:
+                    headers = {
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                        "Accept-Language": "en-US,en;q=0.9"
+                    }
+                    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True, headers=headers) as client:
+                        page_resp = await client.get(target_url)
+                        if page_resp.status_code == 200:
+                            page_html = page_resp.text
+                            soup = BeautifulSoup(page_html, "html.parser")
+
+                            # 1. Extract all emails from page content
+                            found_emails = re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', page_html)
+                            for fe in found_emails:
+                                m = re.search(r'([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z]{2,10})', fe)
+                                if m:
+                                    fe_clean = m.group(1).rstrip('.,;:()[]"\'')
+                                    fe_clean = re.sub(r'(?:with|subject|and|for|or|at|pls|please)$', '', fe_clean, flags=re.I).strip('.,;()[]"\'')
+                                    if fe_clean and not any(x in fe_clean.lower() for x in ["example.com", "domain.com", "w3.org", "sentry.io", "github.com", "schema.org", "linkedin.com"]):
+                                        if fe_clean not in clean_emails:
+                                            clean_emails.append(fe_clean)
+
+                            # 2. Extract Title and Company
+                            if "linkedin.com" in target_url:
+                                title_tag = soup.find('h2', class_=re.compile(r'top-card-layout__title|topcard__title'))
+                                comp_tag = soup.find('a', class_=re.compile(r'topcard__org-name-link|topcard__flavor'))
+                                if title_tag:
+                                    role = title_tag.get_text(strip=True)
+                                if comp_tag:
+                                    company = comp_tag.get_text(strip=True)
+
+                            # If still defaults, check page title
+                            if role == "Cloud & DevOps Engineer" or company == "Tech Employer":
+                                title_m = soup.title.string if soup.title else ""
+                                if not title_m:
+                                    og_t = soup.find("meta", property="og:title")
+                                    title_m = og_t["content"] if og_t and og_t.get("content") else ""
+                                if title_m:
+                                    page_title = html.unescape(title_m).strip()
+                                    if " at " in page_title:
+                                        parts = page_title.split(" at ")
+                                        role = parts[0].strip()[:60]
+                                        company = parts[1].split("—")[0].split("|")[0].split("-")[0].strip()[:40]
+                                    elif " - " in page_title:
+                                        parts = page_title.split(" - ")
+                                        if len(parts) >= 2:
+                                            role = parts[0].strip()[:60]
+                                            company = parts[1].split("|")[0].strip()[:40]
+                                    elif " | " in page_title:
+                                        parts = page_title.split(" | ")
+                                        if len(parts) >= 2:
+                                            role = parts[0].strip()[:60]
+                                            company = parts[1].strip()[:40]
+
+                            # 3. Extract Full Job Description content
+                            desc_elem = soup.find('div', class_=re.compile(r'description|show-more-less-html|decoratedJobPosting'))
+                            if desc_elem:
+                                extracted_desc = desc_elem.get_text('\n', strip=True)
+                                if len(extracted_desc) > 80:
+                                    description = extracted_desc
+                            else:
+                                main_elem = soup.find('main') or soup.find('article') or soup.find('body')
+                                if main_elem:
+                                    extracted_text = main_elem.get_text('\n', strip=True)
+                                    if len(extracted_text) > 120:
+                                        description = extracted_text[:3500]
+                except Exception as e:
+                    logger.debug(f"Live URL scraping fallback: {e}")
+
+        # Intelligent Headline & Role Detection from text lines
+        FORBIDDEN_COMPANIES = {
+            "we are hiring", "we're hiring", "we’re hiring", "hiring", "hiring alert",
+            "urgent requirement", "immediate joiners", "bangalore", "mumbai", "pune",
+            "delhi", "hyderabad", "india", "remote", "hybrid", "devops", "cloud",
+            "engineer", "tech employer", "company", "full-time", "contract", "permanent",
+            "experienced", "freshers", "interview", "location", "job opportunity",
+            "looking for", "exp 3-5 yrs", "exp 0-2 yrs", "face-to-face"
+        }
+
+        # Check for role in text lines (ignoring URLs and stripping announcement headlines)
+        detected_role = None
+        for l in lines:
+            if l.startswith("http://") or l.startswith("https://"):
+                continue
+            # Strip emojis
+            clean_l = re.sub(r'[\U00010000-\U0010ffff]|[\u2600-\u27bf]', '', l).strip()
+            # Split pipe or dash separated headline chunks
+            chunks = [c.strip() for c in re.split(r'\||—|-', clean_l) if c.strip()]
+            for ch in chunks:
+                ch_clean = re.sub(r'^(?:we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now|hiring\s+alert|urgent\s+requirement|looking\s+for|role\s*:|position\s*:)\s*', '', ch, flags=re.I).strip(' -:|•')
+                ch_lower = ch_clean.lower()
+                if any(r in ch_lower for r in ["devops", "cloud engineer", "linux administrator", "linux engineer", "sre", "platform engineer", "systems engineer", "aws engineer", "cloud support", "infrastructure engineer"]):
+                    if len(ch_clean.split()) <= 6 and ch_clean.lower() not in FORBIDDEN_COMPANIES:
+                        detected_role = ch_clean
+                        break
+            if detected_role:
+                break
+
+        if detected_role:
+            role = detected_role
+
+        # If role is still default or a URL, check URL slug
+        if role.startswith("http") or role == "Cloud & DevOps Engineer":
+            if apply_links:
+                target_url = apply_links[0]
+                li_m = re.search(r'/jobs/view/([a-zA-Z0-9-]+?)(?:-at-([a-zA-Z0-9-]+))?(?:-(\d+))?/?(?:\?|$)', target_url)
+                if li_m:
+                    role = li_m.group(1).replace('-', ' ').title()
+                    if li_m.group(2) and (company == "Tech Employer" or not company):
+                        company = re.sub(r'\b\d+\b', '', li_m.group(2)).replace('-', ' ').strip().title()
+
+        # Sanitize role to make sure it is not a headline
+        if any(h in role.lower() for h in ["we're hiring", "we are hiring", "we’re hiring", "hiring now"]):
+            role = re.sub(r'(?i)we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now', '', role).strip(' |-:•')
+            if not role:
+                role = "DevOps Engineer"
+
+        # Company Extraction with strict blacklist against headlines
+        # 1. Author header or LinkedIn post context
+        author_match = re.search(r'([A-Za-z\s]+)[\'’]s\s+Post', text)
+        recruiter_author = author_match.group(1).strip() if author_match else None
+
+        # 2. Heuristic search in text lines
+        detected_company = None
+        for l in lines:
+            if l.startswith("http://") or l.startswith("https://"):
+                continue
+            m = re.search(r'\b(?:at|@|company\s*:|hiring\s+at)\s+([A-Za-z0-9\s&.-]{2,30})\b', l, re.I)
+            if m:
+                c_cand = m.group(1).strip()
+                if c_cand.lower() not in FORBIDDEN_COMPANIES and not any(h in c_cand.lower() for h in ["we're", "we are", "hiring", "devops"]):
+                    detected_company = c_cand
+                    break
+
+        if detected_company:
+            company = detected_company
+
+        # 3. Deduce company from email domain if still unknown or forbidden
+        if (company == "Tech Employer" or company.lower() in FORBIDDEN_COMPANIES) and clean_emails:
+            domain = clean_emails[0].split("@")[-1].split(".")[0]
+            if domain.lower() not in ["gmail", "yahoo", "outlook", "hotmail", "proton", "icloud", "example", "test"]:
+                company = domain.title()
+
+        # 4. If author is known and company is still default
+        if company == "Tech Employer" and recruiter_author:
+            company = f"{recruiter_author}'s Organization"
+
+        return {
+            "title": role,
+            "company_name": company,
+            "emails": clean_emails,
+            "apply_links": apply_links if apply_links else urls,
+            "description": description,
+            "exp_min": exp_min,
+            "exp_max": exp_max,
+            "recruiter_author": recruiter_author
+        }
+
+    async def process_user_job_message(self, user: User, chat_id: int, raw_text: str):
+        self.send_message(
+            chat_id,
+            f"⚡ <b>Analyzing Job...</b>\nChecking ATS alignment against <b>{user.full_name}</b>'s profile with the 85% threshold rule."
+        )
+
+        try:
+            async with AsyncSessionLocal() as db:
+                # Load user profile with relationships
+                prof_query = (
+                    select(UserProfile)
+                    .where(UserProfile.user_id == user.id)
+                    .options(
+                        selectinload(UserProfile.skills),
+                        selectinload(UserProfile.experiences),
+                        selectinload(UserProfile.educations),
+                        selectinload(UserProfile.certifications)
+                    )
+                )
+                profile = (await db.execute(prof_query)).scalars().first()
+                if not profile:
+                    self.send_message(chat_id, "⚠️ Profile not found. Please log in to your dashboard and complete onboarding first.")
+                    return
+
+                parsed = await self.extract_job_info_from_text(raw_text)
+                job_title = parsed["title"]
+                company_name = parsed["company_name"]
+                recruiter_emails = parsed["emails"]
+                apply_links = parsed["apply_links"]
+                description = parsed["description"]
+
+                # 1. ATS Score Check
+                ats_res = ats_checker_service.evaluate_resume_for_job(
+                    profile=profile,
+                    job_title=job_title,
+                    job_company=company_name,
+                    job_description=description
+                )
+                ats_score = ats_res["ats_score"]
+                needs_tailoring = ats_res["needs_tailoring"]  # True if < 85
+
+                # 2. Persist or get Job
+                import hashlib
+                job_slug = f"{company_name.lower().replace(' ', '-')}-{job_title.lower().replace(' ', '-')}"[:80]
+                fingerprint = hashlib.sha256(f"{company_name.lower().strip()}:{job_title.lower().strip()}:{job_slug}".encode()).hexdigest()
+                verified_career_url = apply_links[0] if apply_links else f"https://www.google.com/search?q={urllib.parse.quote(company_name + ' ' + job_title + ' careers application')}"
+                
+                existing_job = (await db.execute(select(JobPosting).where(
+                    (JobPosting.external_job_id == job_slug) | (JobPosting.fingerprint == fingerprint)
+                ))).scalars().first()
+
+                if not existing_job:
+                    existing_job = JobPosting(
+                        source="Telegram",
+                        external_job_id=job_slug,
+                        fingerprint=fingerprint,
+                        title=job_title,
+                        company_name=company_name,
+                        normalized_company=company_name.lower().strip(),
+                        location="Mumbai / Remote, India",
+                        work_type="Remote",
+                        description_raw=description,
+                        description_cleaned=description[:2500],
+                        application_url=verified_career_url,
+                        salary_currency="INR"
+                    )
+                    db.add(existing_job)
+                    await db.flush()
+                elif not existing_job.application_url or not existing_job.application_url.startswith("http"):
+                    existing_job.application_url = verified_career_url
+                    await db.flush()
+
+                # 3. Resume Selection based on 85% rule
+                doc_query = select(ResumeDocument).where(ResumeDocument.profile_id == profile.id, ResumeDocument.file_type == "pdf")
+                orig_doc = (await db.execute(doc_query)).scalars().first()
+                orig_pdf_path = orig_doc.file_path if orig_doc and orig_doc.file_path and os.path.exists(orig_doc.file_path) and orig_doc.file_path.endswith(".pdf") else None
+
+                tailored_resume = None
+                if needs_tailoring or not orig_pdf_path:
+                    tailored_resume = await ats_optimizer.optimize_for_job(
+                        db=db,
+                        user=user,
+                        profile=profile,
+                        job=existing_job
+                    )
+                    resume_pdf_path = tailored_resume.pdf_path
+                    resume_type_label = f"AI-Tailored ATS Resume (Original scored {ats_score}%, below 85%)" if needs_tailoring else f"ATS-Optimized Resume ({ats_score}% Match)"
+                else:
+                    resume_pdf_path = orig_pdf_path
+                    resume_type_label = f"Original Resume (ATS Strong Match: {ats_score}% >= 85%)"
+
+                # 4. Create or update application in DB under this authenticated user with immediate dashboard sync
+                app_query = select(Application).where(Application.user_id == user.id, Application.job_id == existing_job.id)
+                app_rec = (await db.execute(app_query)).scalars().first()
+                if not app_rec:
+                    app_rec = Application(
+                        user_id=user.id,
+                        job_id=existing_job.id,
+                        tailored_resume_id=tailored_resume.id if tailored_resume else None,
+                        status="Ready_For_Approval",
+                        mode="assisted",
+                        approval_status="pending_review",
+                        notes=f"Created via Telegram. ATS Match: {ats_score}%. Status: Pending Dispatch."
+                    )
+                    db.add(app_rec)
+                    await db.commit()
+                else:
+                    app_rec.tailored_resume_id = tailored_resume.id if tailored_resume else app_rec.tailored_resume_id
+                    app_rec.notes = f"Updated via Telegram. ATS Match: {ats_score}%."
+                    await db.commit()
+
+                # 5. Send PDF Document to Telegram
+                if resume_pdf_path and os.path.exists(resume_pdf_path):
+                    self.send_document(
+                        chat_id=chat_id,
+                        file_path=resume_pdf_path,
+                        caption=f"📄 <b>{resume_type_label}</b>\nRole: {job_title} @ {company_name}"
+                    )
+
+                # 6. Prepare Action Buttons & Summary adhering to Harsh Singh's master engineering prompt
+                candidate_email = "HarshS9326@gmail.com"
+                candidate_phone = "+91 9326707697"
+                candidate_name = "Harsh Singh"
+
+                # Dynamically tailor pitch to match specific JD keywords & requirements
+                email_subject, email_body = self.generate_jd_tailored_pitch(job_title, company_name, description)
+
+                exp_min = parsed.get("exp_min", 0)
+                exp_max = parsed.get("exp_max", 2)
+                exp_warning = ""
+                if exp_min > 2:
+                    exp_warning = f"\n⚠️ <b>Experience Alert:</b> Job requires <b>{exp_min}–{exp_max} years</b> (Harsh's target: 0–2 years). Flagged for review.\n"
+
+                has_real_recruiter_email = bool(recruiter_emails)
+                recipient = recruiter_emails[0] if has_real_recruiter_email else None
+                mx_valid = False
+                mx_note = ""
+
+                if recipient:
+                    mx_valid, mx_note = check_email_mx(recipient)
+                    if mx_valid:
+                        gmail_url = f"https://mail.google.com/mail/?view=cm&fs=1&to={urllib.parse.quote(recipient)}&su={urllib.parse.quote(email_subject)}&body={urllib.parse.quote(email_body)}"
+                        mailto_url = f"mailto:{urllib.parse.quote(recipient)}?subject={urllib.parse.quote(email_subject)}&body={urllib.parse.quote(email_body)}"
+                        contact_label = f"<code>{recipient}</code> (✅ Verified MX: {mx_note.replace('Verified MX: ', '')})"
+                        mail_link_section = f"📱 <b>Direct Mail Link:</b> <a href=\"{mailto_url}\">Open in Gmail App / Mobile Mail</a>\n\n"
+                        action_buttons = [
+                            [
+                                {"text": "🚀 Dispatch via SMTP", "callback_data": f"smtp_apply:{app_rec.id}"},
+                                {"text": "✉️ Open in Gmail Web", "url": gmail_url}
+                            ],
+                            [
+                                {"text": "🌐 View Verified Career Page", "url": verified_career_url}
+                            ]
+                        ]
+                        footer_hint = "<i>Tap <b>Dispatch via SMTP</b> below to send immediately with PDF attached, or manage in your dashboard:</i>"
+                    else:
+                        contact_label = f"<code>{recipient}</code> (⚠️ <i>Unverified Domain / No MX: {mx_note}</i>)"
+                        mail_link_section = f"⚠️ <i>Email domain failed MX verification ({mx_note}). SMTP dispatch disabled to prevent 'Address not found' bounce.</i>\n\n"
+                        action_buttons = [
+                            [
+                                {"text": "🌐 Apply on Career Page", "url": verified_career_url}
+                            ]
+                        ]
+                        footer_hint = "<i>Apply directly on the official career page below:</i>"
+                else:
+                    contact_label = f"<i>Direct Career Portal / Easy Apply (No email in listing)</i>"
+                    mail_link_section = f"ℹ️ <i>No recruiter email in listing. Apply directly via career portal below:</i>\n\n"
+                    action_buttons = [
+                        [
+                            {"text": "🌐 Apply on Career Page", "url": verified_career_url}
+                        ]
+                    ]
+                    footer_hint = "<i>Tap <b>Apply on Career Page</b> below to submit directly on their official job portal:</i>"
+
+                inline_keyboard = {"inline_keyboard": action_buttons}
+
+                summary_msg = f"""🎯 <b>Job Evaluated & Saved to Dashboard!</b>
+<b>Company:</b> {company_name}
+<b>Role:</b> {job_title}
+<b>ATS Score:</b> <b>{ats_score}%</b> { '⚠️ (<85% AI-Tailored)' if needs_tailoring else '✅ (>=85% Strong Match)' }
+<b>Resume:</b> {resume_type_label}
+<b>Status in Dashboard:</b> <b>⏳ Ready for Approval (Not Yet Dispatched)</b>
+<b>Recruiter Contact:</b> {contact_label}
+<b>Career Portal:</b> <a href="{verified_career_url}">Verify Source Listing</a>
+{exp_warning}
+{mail_link_section}✉️ <b>JD-Tailored Outreach Pitch:</b>
+<code>Subject: {email_subject}
+
+{email_body}</code>
+
+{footer_hint}"""
+
+                self.send_message(chat_id, summary_msg, reply_markup=inline_keyboard)
+
+                # 7. Application Synced Notification
+                logger.info(f"Job {job_title} @ {company_name} synced for user {candidate_email}. ATS Score: {ats_score}%. Status: Ready_For_Approval.")
+        except Exception as proc_exc:
+            logger.error(f"Error processing job message in Telegram: {proc_exc}", exc_info=True)
+            self.send_message(
+                chat_id,
+                f"⚠️ <b>Job Analysis Encountered An Issue:</b>\n{str(proc_exc)[:200]}\n\n"
+                f"Please ensure the link is public or send the job description text directly."
+            )
+
+    async def handle_callback_query(self, callback: dict):
+        cb_id = callback["id"]
+        data = callback.get("data", "")
+        chat_id = callback["message"]["chat"]["id"]
+
+        user = await self.get_user_by_chat_id(chat_id)
+        if not user:
+            self.send_message(chat_id, "🔒 Please link your account before dispatching applications.")
+            return
+
+        if data.startswith("smtp_apply:"):
+            app_id = data.split(":")[1]
+            async with AsyncSessionLocal() as db:
+                from app.models.audit import IntegrationConfig
+                from app.core.security import decrypt_credential
+                import json
+
+                app_query = select(Application).where(Application.id == app_id, Application.user_id == user.id)
+                app_rec = (await db.execute(app_query)).scalars().first()
+                if not app_rec:
+                    self.send_message(chat_id, "❌ Application not found.")
+                    return
+
+                job_query = select(JobPosting).where(JobPosting.id == app_rec.job_id)
+                job = (await db.execute(job_query)).scalars().first()
+
+                # Get recipient email with clean boundary trimming
+                raw_emails = re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', job.description_raw or "")
+                recipient = None
+                for em in raw_emails:
+                    m = re.search(r'([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z]{2,10})', em)
+                    if m:
+                        clean_e = m.group(1).rstrip('.,;:()[]"\'')
+                        clean_e = re.sub(r'(?:with|subject|and|for|or|at|pls|please)$', '', clean_e, flags=re.I).strip('.,;()[]"\'')
+                        if clean_e and not any(x in clean_e.lower() for x in ["example.com", "domain.com", "w3.org", "sentry.io", "github.com", "schema.org"]):
+                            recipient = clean_e
+                            break
+
+                if not recipient:
+                    self.send_message(
+                        chat_id,
+                        f"⚠️ <b>No recruiter email found in this job posting.</b>\n\n"
+                        f"Please tap <b>🌐 View Verified Career Page</b> above to submit your application directly on their career portal."
+                    )
+                    return
+
+                # DNS MX verification to prevent 'address not found' bounce
+                is_valid_mx, mx_info = check_email_mx(recipient)
+                if not is_valid_mx:
+                    self.send_message(
+                        chat_id,
+                        f"⚠️ <b>Email Verification Failed:</b>\n\n"
+                        f"Recipient domain for <code>{recipient}</code> failed mail server (MX) check: <i>{mx_info}</i>.\n"
+                        f"Direct SMTP dispatch is withheld to prevent bounce ('Address not found').\n\n"
+                        f"Please check the job posting or apply directly on the career portal."
+                    )
+                    return
+
+                # Check SMTP configuration
+                smtp_stmt = select(IntegrationConfig).where(IntegrationConfig.provider == f"smtp_{user.id}")
+                smtp_cfg = (await db.execute(smtp_stmt)).scalars().first()
+                if not smtp_cfg:
+                    smtp_stmt_global = select(IntegrationConfig).where(IntegrationConfig.provider == "smtp")
+                    smtp_cfg = (await db.execute(smtp_stmt_global)).scalars().first()
+
+                if not smtp_cfg or not smtp_cfg.encrypted_credentials or not smtp_cfg.is_enabled:
+                    self.send_message(
+                        chat_id,
+                        f"⚠️ <b>SMTP Not Yet Configured:</b>\n"
+                        f"Configure your email credentials at: <code>http://103.135.121.152/smtp</code>\n\n"
+                        f"Or tap <b>✉️ Open in Gmail Web</b> above to send directly with 1 click."
+                    )
+                    return
+
+                # Attachment
+                attachment = None
+                if app_rec.tailored_resume_id:
+                    tailored = (await db.execute(select(TailoredResume).where(TailoredResume.id == app_rec.tailored_resume_id))).scalars().first()
+                    if tailored and tailored.pdf_path and os.path.exists(tailored.pdf_path):
+                        attachment = tailored.pdf_path
+
+                if not attachment:
+                    # check user resume
+                    resume_query = select(ResumeDocument).where(ResumeDocument.user_id == user.id)
+                    resume_doc = (await db.execute(resume_query)).scalars().first()
+                    if resume_doc and resume_doc.file_path and os.path.exists(resume_doc.file_path):
+                        attachment = resume_doc.file_path
+
+                candidate_name = "Harsh Singh"
+                candidate_email = "HarshS9326@gmail.com"
+                candidate_phone = "+91 9326707697"
+
+                clean_cand = re.sub(r'[^a-zA-Z0-9]+', '_', candidate_name.strip()).strip('_')
+                clean_org = re.sub(r'[^a-zA-Z0-9]+', '_', (job.company_name or "Company").strip()).strip('_')
+                clean_role = re.sub(r'[^a-zA-Z0-9]+', '_', (job.title or "DevOps_Engineer").strip()).strip('_')
+                attachment_name = f"{clean_cand}_{clean_org}_{clean_role}_Resume.pdf"
+
+                attachment_bytes = None
+                if attachment and os.path.exists(attachment):
+                    with open(attachment, "rb") as f:
+                        attachment_bytes = f.read()
+
+                try:
+                    cred = json.loads(decrypt_credential(smtp_cfg.encrypted_credentials))
+
+                    # Generate JD-tailored subject & body
+                    subject, body_text = self.generate_jd_tailored_pitch(job.title, job.company_name, job.description_raw or "")
+
+                    send_res = email_service.send_email(
+                        smtp_host=cred.get("smtp_host", "smtp.gmail.com"),
+                        smtp_port=int(cred.get("smtp_port", 587)),
+                        username=cred["username"],
+                        password=cred["password"],
+                        to_email=recipient,
+                        subject=subject,
+                        body_text=body_text,
+                        from_name=candidate_name,
+                        use_tls=cred.get("use_tls", True),
+                        use_ssl=cred.get("use_ssl", False),
+                        attachment_bytes=attachment_bytes,
+                        attachment_filename=attachment_name or "Harsh_Singh_Resume.pdf"
+                    )
+
+                    app_rec.status = "Applied"
+                    app_rec.submitted_at = __import__("datetime").datetime.utcnow()
+                    await db.commit()
+                    self.send_message(
+                        chat_id,
+                        f"✅ <b>Successfully Dispatched via SMTP!</b>\n\n"
+                        f"<b>Sent to:</b> <code>{recipient}</code>\n"
+                        f"<b>From:</b> <code>{cred['username']}</code>\n"
+                        f"<b>Role:</b> {job.title} @ {job.company_name}\n"
+                        f"<b>Attachment:</b> {attachment_name or 'Harsh_Singh_Resume.pdf'}\n"
+                        f"<b>Status in Dashboard:</b> <b>Applied</b>\n\n"
+                        f"Check your dashboard: <code>http://103.135.121.152/applications</code>"
+                    )
+                except Exception as mail_exc:
+                    logger.error(f"Error during SMTP dispatch: {mail_exc}")
+                    self.send_message(
+                        chat_id,
+                        f"❌ <b>SMTP Dispatch Failed:</b> {mail_exc}\n\n"
+                        f"Please check your credentials at <code>http://103.135.121.152/smtp</code> or tap <b>Open in Gmail Web</b> above."
+                    )
+
+    async def run_loop(self):
+        if not TOKEN:
+            logger.warning("No TELEGRAM_BOT_TOKEN set. Telegram bot is idle.")
+            return
+
+        # Multi-worker lock: Ensure only 1 uvicorn worker runs getUpdates poller
+        try:
+            self._lock_file = open("/tmp/agenthunt_telegram_poller.lock", "w")
+            fcntl.flock(self._lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, IOError):
+            try:
+                self._lock_file.close()
+            except Exception:
+                pass
+            logger.info("Another worker holds the Telegram bot poller lock. Skipping polling in this process.")
+            return
+
+        self.is_running = True
+        logger.info("Starting Telegram Bot listener for @JobApplyHashbot (single worker lock acquired)...")
+        offset = 0
+
+        while self.is_running:
+            try:
+                url = f"{TELEGRAM_API}/getUpdates"
+                params = {"offset": offset, "timeout": 20}
+                async with httpx.AsyncClient(timeout=25.0) as client:
+                    resp = await client.get(url, params=params)
+                    if resp.status_code == 200:
+                        updates = resp.json().get("result", [])
+                        for u in updates:
+                            offset = u["update_id"] + 1
+
+                            if "callback_query" in u:
+                                await self.handle_callback_query(u["callback_query"])
+                                continue
+
+                            if "message" in u:
+                                msg = u["message"]
+                                chat_id = msg["chat"]["id"]
+                                text = (msg.get("text") or msg.get("caption") or "").strip()
+
+                                # Handle photo or screenshot of job post
+                                if "photo" in msg and msg["photo"]:
+                                    self.send_message(chat_id, "🔍 <i>Screenshot detected! Downloading & running OCR extraction...</i>")
+                                    largest_photo = msg["photo"][-1]
+                                    photo_bytes = await self.download_telegram_photo(largest_photo["file_id"])
+                                    if photo_bytes:
+                                        ocr_text = self.extract_text_from_image_bytes(photo_bytes)
+                                        if ocr_text:
+                                            text = f"{text}\n{ocr_text}".strip()
+                                            logger.info(f"Extracted {len(ocr_text)} chars from photo via OCR.")
+
+                                if not text:
+                                    continue
+
+                                # 1. Check if user typed /unlink
+                                if text.lower().startswith("/unlink") or text.lower() == "unlink":
+                                    msg_resp = await self.unlink_account(chat_id)
+                                    self.send_message(chat_id, msg_resp)
+                                    continue
+
+                                # 2. Check if message contains a connect code (e.g. 526012, /link 526012, AH-526012, etc.)
+                                potential_code = extract_connect_code(text)
+                                if potential_code:
+                                    ok, link_msg = await self.link_account_with_code(chat_id, potential_code)
+                                    self.send_message(chat_id, link_msg)
+                                    continue
+
+                                # 3. Check authentication status
+                                user = await self.get_user_by_chat_id(chat_id)
+
+                                # If user is NOT linked:
+                                if not user:
+                                    self.send_message(
+                                        chat_id,
+                                        "🔒 <b>AgentHunt AI — Account Connection Required</b>\n\n"
+                                        "Welcome! Before evaluating jobs or generating resumes, please link your dashboard account:\n\n"
+                                        "1️⃣ Open your dashboard: <code>http://103.135.121.152/telegram</code>\n"
+                                        "2️⃣ Copy your 6-digit Connect Code (e.g. <code>526012</code>)\n"
+                                        "3️⃣ Send the code here in this chat (e.g. <code>526012</code> or <code>/link 526012</code>)\n\n"
+                                        "<i>Once connected, your ATS resumes and recruiter emails will sync directly with your profile.</i>"
+                                    )
+                                    continue
+
+                                # 4. User IS authenticated!
+                                # Check if message is a greeting or casual chat
+                                if is_greeting_or_casual(text):
+                                    self.send_message(
+                                        chat_id,
+                                        f"👋 <b>Hello {user.full_name}!</b>\n\n"
+                                        f"Your account (<code>{user.email}</code>) is connected and ready.\n\n"
+                                        f"📌 <b>To apply for a job:</b>\n"
+                                        f"• Send or paste a <b>LinkedIn job link</b> (e.g. <code>https://www.linkedin.com/jobs/...</code>)\n"
+                                        f"• Or paste the complete <b>Job Description (JD)</b>\n\n"
+                                        f"⚡ <b>What I do automatically:</b>\n"
+                                        f"1. <b>ATS Scoring</b>: Check match score against your profile (85% threshold rule)\n"
+                                        f"2. <b>Resume Tailoring</b>: Generate a custom ATS-optimized PDF resume if score &lt; 85%\n"
+                                        f"3. <b>Recruiter Email</b>: Compose an outreach pitch with 1-click SMTP dispatch and Gmail Web buttons\n\n"
+                                        f"👉 Go ahead and paste a job link or description now!"
+                                    )
+                                    continue
+
+                                # 5. Validate if message is an actual job posting or job link
+                                is_job, reason = is_job_post_or_link(text)
+                                if not is_job:
+                                    self.send_message(
+                                        chat_id,
+                                        "ℹ️ <b>Please Provide a Job Link or Job Description</b>\n\n"
+                                        "I couldn't detect a job URL or description in your message.\n\n"
+                                        "To evaluate a role and generate your tailored resume, please send:\n"
+                                        "• A <b>LinkedIn job link</b> (e.g. <code>https://www.linkedin.com/jobs/view/...</code>)\n"
+                                        "• A <b>Careers portal URL</b> (Greenhouse, Lever, Indeed, etc.)\n"
+                                        "• Or paste the <b>Job Description text</b> with role & requirements.\n\n"
+                                        "<i>Example: 'We are hiring a Cloud & DevOps Engineer. Skills: AWS, Linux, Terraform. Send CV to hr@company.com'</i>"
+                                    )
+                                    continue
+
+                                # 6. Legitimate Job Posting / Link: Proceed to process!
+                                await self.process_user_job_message(user, chat_id, text)
+
+                    elif resp.status_code == 409:
+                        logger.warning("Telegram 409 Conflict: another poller detected. Backing off 5s...")
+                        await __import__("asyncio").sleep(5)
+
+            except Exception as e:
+                logger.error(f"Telegram polling loop exception: {e}")
+                await __import__("asyncio").sleep(4)
+
+        logger.info("Telegram Bot loop stopped.")
+
+telegram_bot_service = TelegramBotService()

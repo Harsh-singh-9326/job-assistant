@@ -11,8 +11,8 @@ class JobPostingBase(BaseModel):
     work_type: str = "remote"
     description_raw: str
     required_skills: List[str] = []
-    experience_min: int = 0
-    experience_max: Optional[int] = None
+    experience_min: Optional[float] = 0
+    experience_max: Optional[float] = None
     salary_min: Optional[float] = None
     salary_max: Optional[float] = None
     salary_currency: str = "USD"

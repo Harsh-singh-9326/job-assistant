@@ -1,4 +1,5 @@
 import os
+import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,6 +10,7 @@ from app.core.database import async_engine, Base
 from app.core.logging import logger
 from app.api.v1.router import api_router
 from app.services.scheduler_service import autonomous_scheduler
+from app.services.telegram_service import telegram_bot_service
 import app.models # ensure all models are registered
 
 @asynccontextmanager
@@ -20,11 +22,16 @@ async def lifespan(app: FastAPI):
     
     logger.info("Starting Autonomous Scheduler...")
     autonomous_scheduler.start()
+
+    logger.info("Starting Telegram Bot listener...")
+    tg_task = asyncio.create_task(telegram_bot_service.run_loop())
     
     yield
     
-    logger.info("Shutting down Autonomous Scheduler...")
+    logger.info("Shutting down Autonomous Scheduler & Telegram Bot...")
     autonomous_scheduler.stop()
+    telegram_bot_service.is_running = False
+    tg_task.cancel()
 
 app = FastAPI(
     title=settings.APP_NAME,

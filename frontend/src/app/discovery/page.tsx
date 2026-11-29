@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Search, Filter, Play, RotateCw, Globe } from 'lucide-react';
+import { Search, Filter, Play, RotateCw, Globe, Sparkles } from 'lucide-react';
 import { api } from '@/lib/api';
 import JobCard from '@/components/JobCard';
 import {
@@ -19,6 +19,8 @@ export default function JobDiscoveryPage() {
   const [source, setSource] = useState('');
   const [workType, setWorkType] = useState('');
   const [discovering, setDiscovering] = useState(false);
+  const [crawlingAts, setCrawlingAts] = useState(false);
+  const [optimizing, setOptimizing] = useState(false);
 
   // Modals state
   const [activeModal, setActiveModal] = useState<string | null>(null);
@@ -62,6 +64,19 @@ export default function JobDiscoveryPage() {
     }
   };
 
+  const triggerAtsCrawl = async () => {
+    try {
+      setCrawlingAts(true);
+      const res = await api.crawlJobs();
+      alert(`Multi-source ATS Crawl complete!\nTotal jobs checked: ${res.total_crawled}\nNew 0-2y DevOps jobs added: ${res.new_jobs_added}\nRefreshed: ${res.jobs_refreshed}`);
+      loadJobs();
+    } catch (e: any) {
+      alert(`Crawl error: ${e.message}`);
+    } finally {
+      setCrawlingAts(false);
+    }
+  };
+
   const handleAction = async (action: string, job: any) => {
     setSelectedJob(job);
     if (action === 'view') {
@@ -76,12 +91,16 @@ export default function JobDiscoveryPage() {
       }
     } else if (action === 'optimize' || action === 'cover_letter') {
       try {
+        setOptimizing(true);
+        setActiveModal('resume');
         const resumeRes = await api.optimizeResume(job.id);
         setSelectedResume(resumeRes);
-        setActiveModal('resume');
         loadJobs();
       } catch (e: any) {
         alert(e.message);
+        setActiveModal(null);
+      } finally {
+        setOptimizing(false);
       }
     } else if (action === 'prepare') {
       try {
@@ -117,14 +136,24 @@ export default function JobDiscoveryPage() {
             Aggregating jobs across LinkedIn, Indeed, Naukri, Foundit, Wellfound, and Career Pages with SHA-256 deduplication.
           </p>
         </div>
-        <button
-          onClick={triggerDiscovery}
-          disabled={discovering}
-          className="w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs hover:bg-blue-700 transition flex items-center gap-2 shadow-sm disabled:opacity-50"
-        >
-          <Play className="w-3.5 h-3.5" />
-          <span>{discovering ? 'Crawling Portals...' : 'Run Discovery Cycle'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={triggerAtsCrawl}
+            disabled={crawlingAts}
+            className="w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition flex items-center gap-2 shadow-sm disabled:opacity-50"
+          >
+            <Sparkles className={`w-3.5 h-3.5 ${crawlingAts ? 'animate-spin' : ''}`} />
+            <span>{crawlingAts ? 'Crawling ATS & Streams...' : 'Crawl 0-2y India & Remote DevOps'}</span>
+          </button>
+          <button
+            onClick={triggerDiscovery}
+            disabled={discovering}
+            className="w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs hover:bg-blue-700 transition flex items-center gap-2 shadow-sm disabled:opacity-50"
+          >
+            <Play className={`w-3.5 h-3.5 ${discovering ? 'animate-spin' : ''}`} />
+            <span>{discovering ? 'Crawling Portals...' : 'Run Discovery Cycle'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter Bar */}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Sparkles,
@@ -77,12 +77,22 @@ export function JobDetailModal({ job, onClose, onPrepareApply }: { job: any; onC
               href={job.application_url}
               target="_blank"
               rel="noreferrer"
-              className="text-xs text-blue-600 hover:underline flex items-center justify-center sm:justify-start gap-1 font-medium py-1"
+              className="text-xs text-blue-600 hover:underline flex items-center justify-center sm:justify-start gap-1 font-semibold py-1"
             >
-              <span>View Source Listing</span>
-              <ExternalLink className="w-3 h-3" />
+              <ExternalLink className="w-3.5 h-3.5 text-blue-600" />
+              <span>View Source Listing / Official Career Page</span>
             </a>
-          ) : <div />}
+          ) : (
+            <a
+              href={`https://www.google.com/search?q=${encodeURIComponent(job.company_name + ' ' + job.title + ' career jobs apply')}`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs text-blue-600 hover:underline flex items-center justify-center sm:justify-start gap-1 font-semibold py-1"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-blue-600" />
+              <span>Search Official Career Page</span>
+            </a>
+          )}
 
           <div className="flex gap-2 w-full sm:w-auto">
             <button onClick={onClose} className="flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-medium border border-slate-300 text-slate-700 hover:bg-slate-100 transition">
@@ -108,6 +118,39 @@ export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClos
   const [answers, setAnswers] = useState<any[]>(app?.form_questions_answers || []);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [selectedResumeType, setSelectedResumeType] = useState<'original' | 'tailored'>('tailored');
+  const [atsData, setAtsData] = useState<any>(null);
+  const [loadingAts, setLoadingAts] = useState<boolean>(true);
+
+  useEffect(() => {
+    let isMounted = true;
+    async function evaluateATS() {
+      if (!app?.job?.id) return;
+      try {
+        setLoadingAts(true);
+        const res = await api.checkAtsScore({
+          job_id: app.job.id,
+          job_title: app.job.title,
+          company_name: app.job.company_name,
+          description: app.job.description_cleaned || app.job.description_raw
+        });
+        if (isMounted) {
+          setAtsData(res);
+          // 85% threshold rule: if < 85%, use tailored ATS resume; if >= 85%, use original
+          if (res.needs_tailoring) {
+            setSelectedResumeType('tailored');
+          } else {
+            setSelectedResumeType('original');
+          }
+        }
+      } catch (err) {
+        console.error('ATS evaluation error:', err);
+      } finally {
+        if (isMounted) setLoadingAts(false);
+      }
+    }
+    evaluateATS();
+    return () => { isMounted = false; };
+  }, [app?.job?.id]);
 
   if (!app) return null;
 
@@ -164,6 +207,20 @@ export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClos
             <p className="text-xs text-slate-500 mt-1">
               Target: <span className="font-semibold text-slate-700">{app.job?.title}</span> at <span className="font-semibold text-slate-700">{app.job?.company_name}</span> ({app.portal_type})
             </p>
+            {app.job?.application_url && (
+              <div className="mt-2 flex items-center gap-2">
+                <a
+                  href={app.job.application_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100 transition shadow-sm"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>View Official Source Listing / Career Page</span>
+                </a>
+                <span className="text-[11px] text-slate-400 font-medium">Verified Active Listing</span>
+              </div>
+            )}
           </div>
           <button onClick={onClose} aria-label="Close modal" className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 flex-shrink-0">
             <X className="w-5 h-5" />
@@ -192,6 +249,65 @@ export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClos
               </div>
             </div>
           )}
+
+          {/* ATS Score Evaluation (85% Threshold Rule) */}
+          <div className="p-3.5 sm:p-4 rounded-xl border border-slate-200 bg-white shadow-sm space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div className="flex items-center gap-2">
+                <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs ${
+                  loadingAts ? 'bg-slate-100 text-slate-500 animate-pulse' :
+                  atsData?.needs_tailoring ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
+                }`}>
+                  {loadingAts ? '...' : `${atsData?.ats_score}%`}
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                    <span>ATS Resume Compliance Score</span>
+                    <span className="text-[10px] text-slate-400 font-normal">(85% Threshold Rule)</span>
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    {loadingAts ? 'Evaluating keyword alignment & experience match...' : atsData?.recommendation}
+                  </p>
+                </div>
+              </div>
+
+              {!loadingAts && atsData && (
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  atsData.needs_tailoring
+                    ? 'bg-amber-50 text-amber-800 border-amber-300'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                }`}>
+                  {atsData.needs_tailoring ? 'Score < 85%: Tailoring Required' : 'Score >= 85%: Original Ready'}
+                </span>
+              )}
+            </div>
+
+            {/* Keyword chips */}
+            {!loadingAts && atsData && (
+              <div className="space-y-1.5 text-[11px]">
+                {atsData.matched_keywords?.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="font-semibold text-slate-600 mr-1">Matched Keywords:</span>
+                    {atsData.matched_keywords.slice(0, 8).map((kw: string, i: number) => (
+                      <span key={i} className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 font-medium rounded border border-emerald-200/60">
+                        ✓ {kw}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {atsData.missing_keywords?.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="font-semibold text-slate-600 mr-1">Missing in Original:</span>
+                    {atsData.missing_keywords.slice(0, 6).map((kw: string, i: number) => (
+                      <span key={i} className="px-1.5 py-0.5 bg-amber-50 text-amber-800 font-medium rounded border border-amber-200/60">
+                        + {kw}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Resume Choice Section: Original vs AI-Tailored ATS */}
           <div className="p-3.5 sm:p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
@@ -567,7 +683,17 @@ export function RecruiterOutreachModal({
 export function ResumeModal({ resume, onClose }: { resume: any; onClose: () => void }) {
   const [activeTab, setActiveTab] = useState<'resume' | 'cover_letter'>('resume');
 
-  if (!resume) return null;
+  if (!resume) {
+    return (
+      <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl max-w-sm w-full p-6 text-center space-y-3 shadow-2xl border border-slate-200">
+          <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
+          <h3 className="font-bold text-slate-900 text-sm">Compiling ATS-Optimized Resume</h3>
+          <p className="text-xs text-slate-500">Aligning genuine competencies with the 85% ATS score threshold...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">

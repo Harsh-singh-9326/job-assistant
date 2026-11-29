@@ -14,8 +14,59 @@ from app.models.resume import TailoredResume
 from app.schemas.resume import TailoredResumeResponse, ResumeOptimizeRequest
 from app.api.v1.auth import get_current_user
 from app.services.ats_optimizer import ats_optimizer
+from app.services.ats_checker_service import ats_checker_service
 
 router = APIRouter(prefix="/resumes", tags=["ATS Resume Builder"])
+
+@router.post("/ats-check")
+async def check_ats_score(
+    payload: dict = Body(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Evaluates candidate's manual resume against target JD.
+    Returns ATS score (0-100), keyword match breakdown, and recommendation.
+    Enforces the 85% score threshold rule:
+    - If score >= 85%: Original resume is recommended.
+    - If score < 85%: AI-Tailored ATS Resume is recommended and required.
+    """
+    profile_query = (
+        select(UserProfile)
+        .where(UserProfile.user_id == current_user.id)
+        .options(
+            selectinload(UserProfile.skills),
+            selectinload(UserProfile.experiences),
+            selectinload(UserProfile.educations),
+            selectinload(UserProfile.certifications)
+        )
+    )
+    profile = (await db.execute(profile_query)).scalars().first()
+    if not profile:
+        raise HTTPException(status_code=400, detail="Profile must be created or uploaded first")
+
+    job_id = payload.get("job_id")
+    job_title = payload.get("job_title", "")
+    job_company = payload.get("company_name", "")
+    job_desc = payload.get("description", "")
+    req_skills = payload.get("required_skills", [])
+
+    if job_id:
+        job = (await db.execute(select(JobPosting).where(JobPosting.id == job_id))).scalars().first()
+        if job:
+            job_title = job_title or job.title
+            job_company = job_company or job.company_name
+            job_desc = job_desc or (job.description_cleaned or job.description_raw)
+            req_skills = req_skills or job.required_skills
+
+    res = ats_checker_service.evaluate_resume_for_job(
+        profile=profile,
+        job_title=job_title,
+        job_company=job_company,
+        job_description=job_desc,
+        required_skills=req_skills
+    )
+    return res
 
 @router.post("/optimize", response_model=TailoredResumeResponse)
 async def optimize_resume_for_job(

@@ -145,32 +145,12 @@ export default function RecommendedPage() {
       {/* Matches Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {matches.map((matchItem) => (
-          <div key={matchItem.id} className="space-y-2">
+          <div key={matchItem.id}>
             <JobCard
               job={matchItem.job}
               matchScore={matchItem.overall_score}
               matchCategory={matchItem.category}
-              onViewJob={(j) => handleAction('view', j)}
-              onAnalyzeJob={() => {}}
-              onOptimizeResume={(j) => handleAction('optimize', j)}
-              onGenerateCoverLetter={(j) => handleAction('cover_letter', j)}
-              onPrepareApplication={(j) => handleAction('prepare', j)}
-              onFindRecruiter={(j) => handleAction('find_recruiter', j)}
-              onContactRecruiter={(j) => handleAction('contact', j)}
             />
-            {/* Rationale Snippet */}
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/60 text-xs text-slate-600 space-y-1">
-              <div className="font-bold text-slate-800 flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
-                <span>AI Matching Rationale:</span>
-              </div>
-              <p className="leading-relaxed">{matchItem.match_rationale}</p>
-              {matchItem.transferable_skills?.length > 0 && (
-                <div className="text-[11px] text-indigo-700 font-medium">
-                  Transferable: {matchItem.transferable_skills.join(' &bull; ')}
-                </div>
-              )}
-            </div>
           </div>
         ))}
       </div>

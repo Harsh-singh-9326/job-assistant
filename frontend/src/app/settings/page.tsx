@@ -198,6 +198,20 @@ export default function SettingsPage() {
             />
           </div>
         </div>
+
+        {/* Quick Link to SMTP & Email Verification */}
+        <div className="pt-4 border-t border-slate-100 flex items-center justify-between p-3.5 bg-blue-50/70 rounded-2xl border border-blue-200">
+          <div>
+            <h4 className="text-xs font-bold text-blue-950">Email Outreach & SMTP Permissions</h4>
+            <p className="text-[11px] text-blue-700">Setup Gmail App Password, verify SMTP handshake, and send live test emails.</p>
+          </div>
+          <a
+            href="/smtp"
+            className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center gap-1 shadow-sm"
+          >
+            <span>Verify SMTP &rarr;</span>
+          </a>
+        </div>
       </div>
     </div>
   );

@@ -108,6 +108,16 @@ class JobNormalizer:
             
         fingerprint = cls.generate_fingerprint(title, company, location)
         
+        # Ensure raw metadata is JSON-serializable
+        safe_raw = {}
+        for k, v in raw.items():
+            if hasattr(v, "isoformat"):
+                safe_raw[k] = v.isoformat()
+            elif isinstance(v, (str, int, float, bool, list, dict)) or v is None:
+                safe_raw[k] = v
+            else:
+                safe_raw[k] = str(v)
+
         return {
             "source": source.lower(),
             "external_job_id": str(raw.get("id") or raw.get("job_id") or fingerprint[:16]),
@@ -130,7 +140,7 @@ class JobNormalizer:
             "recruiter_email": recruiter_info.get("recruiter_email"),
             "recruiter_linkedin": recruiter_info.get("recruiter_linkedin"),
             "fingerprint": fingerprint,
-            "raw_metadata": raw
+            "raw_metadata": safe_raw
         }
 
 job_normalizer = JobNormalizer()
