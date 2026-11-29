@@ -46,9 +46,17 @@
         <i class="fa-solid fa-cloud-arrow-up"></i>
         <span>Upload Resume (PDF/DOCX)</span>
       </button>
+      <button onclick="triggerAutoHarvest()" id="btn-harvest" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5 shadow-lg shadow-emerald-600/30 transition">
+        <i class="fa-solid fa-bolt-lightning text-amber-300"></i>
+        <span>Auto-Harvest Live Stream (LinkedIn & Tech Boards)</span>
+      </button>
+      <button onclick="triggerBatchSend()" class="px-3 py-1.5 rounded-lg bg-purple-600/40 hover:bg-purple-600/70 text-purple-200 border border-purple-500/40 font-semibold flex items-center gap-1.5 transition">
+        <i class="fa-solid fa-paper-plane"></i>
+        <span>Batch Send via SMTP (Default)</span>
+      </button>
       <button onclick="loadStartupSignals()" class="px-3 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/40 font-semibold flex items-center gap-1.5 transition">
         <i class="fa-solid fa-rocket"></i>
-        <span>Fetch Startup Signals (Backdoor Mode)</span>
+        <span>Startup Signals</span>
       </button>
     </div>
   </header>
@@ -62,15 +70,15 @@
         <h2 class="text-sm font-bold text-white flex items-center gap-2">
           <i class="fa-solid fa-clipboard text-sky-400"></i> Ingest New Recruitment Post
         </h2>
-        <span class="text-[11px] text-slate-400">Paste text from LinkedIn, X, Telegram, or Job Board</span>
+        <span class="text-[11px] text-slate-400">Paste text OR share ANY job URL (LinkedIn, Greenhouse, Lever, etc.)</span>
       </div>
 
-      <textarea id="paste-input" rows="4" class="w-full bg-slate-950 border border-slate-800 focus:border-sky-500 rounded-xl p-3 text-xs text-slate-200 placeholder-slate-600 focus:outline-none leading-relaxed font-mono" placeholder="Paste full LinkedIn post text here (e.g. 'We are hiring a Linux Administrator at TechCorp! Experience with KVM, Docker, Python. Send resume to founder [at] techcorp.io')..."></textarea>
+      <textarea id="paste-input" rows="3" class="w-full bg-slate-950 border border-slate-800 focus:border-sky-500 rounded-xl p-3 text-xs text-slate-200 placeholder-slate-600 focus:outline-none leading-relaxed font-mono" placeholder="Paste full post text OR share any job link (e.g. 'https://job-boards.greenhouse.io/canonical/jobs/6448444' or LinkedIn job link). The agent automatically scrapes and tailors!"></textarea>
 
       <div class="flex justify-between items-center mt-3">
         <div class="text-[11px] text-slate-500 flex items-center gap-1.5">
-          <i class="fa-solid fa-shield-halved text-emerald-400"></i>
-          <span>Compliant: 100% human-fed, regex obfuscated email decoding, zero bots.</span>
+          <i class="fa-solid fa-wand-magic-sparkles text-sky-400"></i>
+          <span>Auto-scraper active: Web pages, LinkedIn public URLs, obfuscated emails all supported.</span>
         </div>
         <button onclick="handleIngest()" id="btn-ingest" class="px-5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-sky-600/30 flex items-center gap-2 transition">
           <i class="fa-solid fa-bolt"></i>
@@ -507,6 +515,61 @@
       if (!confirm('Skip this opening? It will not be suggested again.')) return;
       await fetch(`/api/skip/${jobId}`, {method: 'POST'});
       loadJobs();
+    }
+
+    async function triggerAutoHarvest() {
+      const btn = document.getElementById('btn-harvest');
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Harvesting Live Streams...';
+
+      try {
+        const res = await fetch('/api/harvest', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({limit: 35, auto_send: false})
+        });
+        const data = await res.json();
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-bolt-lightning text-amber-300"></i> Auto-Harvest Live Stream (LinkedIn & Tech Boards)';
+        if (data.status === 'success') {
+          alert(`⚡ Harvester Complete!\n\n• Harvested: ${data.harvested_count} new real jobs\n• Resumes & Outreach Created: ${data.applications_created}\n• Duplicates Skipped: ${data.skipped_duplicates}`);
+          loadJobs();
+        } else {
+          alert('Harvesting error: ' + data.message);
+        }
+      } catch (e) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-bolt-lightning text-amber-300"></i> Auto-Harvest Live Stream';
+        alert('Error: ' + e.message);
+      }
+    }
+
+    async function triggerBatchSend() {
+      let pwd = localStorage.getItem('harsh_smtp_pwd') || '';
+      if (!pwd) {
+        pwd = prompt('Enter your 16-character Google App Password for Harshs9326@gmail.com for bulk SMTP delivery:');
+        if (!pwd) return;
+        localStorage.setItem('harsh_smtp_pwd', pwd.trim());
+      }
+
+      if (!confirm('Batch Delivery Confirmation:\nAre you sure you want to send outreach emails with tailored PDF resumes to all approved matches via SMTP?')) return;
+
+      try {
+        const res = await fetch('/api/batch_send', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({smtp_password: pwd, limit: 15})
+        });
+        const data = await res.json();
+        if (data.status === 'ok') {
+          alert(`🚀 Batch Delivery Complete!\n\n${data.message}`);
+          loadJobs();
+        } else {
+          alert('Batch error: ' + (data.message || data.detail));
+        }
+      } catch (e) {
+        alert('Batch send error: ' + e.message);
+      }
     }
 
     async function loadStartupSignals() {

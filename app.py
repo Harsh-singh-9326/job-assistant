@@ -16,6 +16,7 @@ from extractor import clean_hash_text, parse_job_post
 from resume_service import generate_tailored_resume
 from email_service import compose_application_email, create_mime_message, generate_mailto_url, send_smtp_email
 from parser import parse_full_resume
+from harvester import harvest_and_process_jobs
 
 # Initialize DB
 init_db()
@@ -316,6 +317,61 @@ async def send_application_email(job_id: str, req: Optional[DirectSendRequest] =
         return JSONResponse({"status": "ok", "message": res["message"]})
     else:
         return JSONResponse({"status": "error", "message": res["error"]}, status_code=400)
+
+class HarvestRequest(BaseModel):
+    limit: Optional[int] = 30
+    auto_send: Optional[bool] = False
+    smtp_password: Optional[str] = ""
+
+@app.post("/api/harvest")
+async def trigger_harvester(req: HarvestRequest):
+    res = harvest_and_process_jobs(limit=req.limit, auto_send=req.auto_send, smtp_password=req.smtp_password)
+    return JSONResponse(res)
+
+class BatchSendRequest(BaseModel):
+    smtp_password: Optional[str] = ""
+    limit: Optional[int] = 20
+
+@app.post("/api/batch_send")
+async def batch_send_applications(req: BatchSendRequest, db: Session = Depends(get_db)):
+    pwd = req.smtp_password or os.getenv("SMTP_PASSWORD", "")
+    if not pwd:
+        raise HTTPException(status_code=400, detail="Google App Password required for direct SMTP batch delivery.")
+    
+    apps = db.query(Application).filter(Application.method == "EMAIL", Application.status.in_(["APPROVED", "AWAITING_APPROVAL", "DRAFTED"])).limit(req.limit).all()
+    sent_count = 0
+    errors = []
+    
+    for app_rec in apps:
+        job = app_rec.job
+        emails = [c.value for c in job.contacts if c.type == "EMAIL"]
+        if not emails:
+            continue
+            
+        send_res = send_smtp_email(
+            to_email=emails[0],
+            subject=app_rec.subject,
+            body_text=app_rec.body_text,
+            body_html=app_rec.body_html,
+            resume_pdf_path=app_rec.resume_path,
+            smtp_password=pwd
+        )
+        if send_res.get("success"):
+            job.status = "SENT"
+            app_rec.status = "SENT"
+            app_rec.sent_at = datetime.datetime.utcnow()
+            db.add(SendLog(recipient_email=emails[0], company_name=job.company))
+            sent_count += 1
+        else:
+            errors.append(f"{job.company}: {send_res.get('error')}")
+            
+    db.commit()
+    return JSONResponse({
+        "status": "ok",
+        "sent_count": sent_count,
+        "errors": errors,
+        "message": f"Successfully batch-sent {sent_count} applications directly via SMTP with PDF resumes attached!"
+    })
 
 @app.post("/api/edit/{job_id}")
 async def edit_application(job_id: str, req: EditApplicationRequest, db: Session = Depends(get_db)):

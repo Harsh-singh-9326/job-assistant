@@ -3,6 +3,58 @@ import datetime
 import hashlib
 from typing import List, Dict, Tuple, Optional
 from rapidfuzz import fuzz
+import httpx
+from bs4 import BeautifulSoup
+
+def fetch_and_scrape_url(url: str) -> dict:
+    """
+    Directly scrapes job description and metadata from any shared URL (LinkedIn, Greenhouse, Lever, company site).
+    """
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    }
+    clean_url = url.strip()
+    try:
+        with httpx.Client(timeout=15, follow_redirects=True, headers=headers) as client:
+            resp = client.get(clean_url)
+            if resp.status_code != 200:
+                return {"error": f"HTTP {resp.status_code} fetching URL"}
+
+            soup = BeautifulSoup(resp.text, "html.parser")
+
+            # Extract title
+            title_elem = soup.find("h1") or soup.find("meta", property="og:title") or soup.find("title")
+            title_text = ""
+            if title_elem:
+                title_text = title_elem.get("content") if title_elem.name == "meta" else title_elem.text.strip()
+
+            # Extract job description block
+            desc_elem = soup.find("div", class_=re.compile(r"description|job-description|show-more-less-html|posting-requirements", re.I))
+            if desc_elem:
+                body_text = desc_elem.text.strip()
+            else:
+                # Remove script and style tags
+                for s in soup(["script", "style", "nav", "footer", "header"]):
+                    s.decompose()
+                body_text = " ".join(soup.stripped_strings)
+
+            company = ""
+            comp_elem = soup.find("meta", property="og:site_name") or soup.find("a", class_=re.compile(r"company|org", re.I))
+            if comp_elem:
+                company = comp_elem.get("content") if comp_elem.name == "meta" else comp_elem.text.strip()
+
+            combined_text = f"Job Title: {title_text}\nCompany: {company}\nURL: {clean_url}\n\nDescription:\n{body_text[:7000]}"
+            return {
+                "success": True,
+                "title": title_text,
+                "company": company,
+                "combined_text": combined_text,
+                "url": clean_url
+            }
+    except Exception as e:
+        return {"error": str(e), "success": False}
 
 HARSH_CONFIRMED = {
     "name": "Harsh Singh",
@@ -191,8 +243,23 @@ def evaluate_fit(text: str, title: str, exp_min: float = 1.0, exp_max: float = 3
 
 def parse_job_post(raw_text: str, source_url: str = "") -> Dict:
     """
-    Main extraction pipeline combining deterministic regex and rule matching.
+    Main extraction pipeline combining deterministic regex, direct URL scraping, and rule matching.
     """
+    scraped_title = ""
+    scraped_company = ""
+    
+    # If input is a shared URL or contains a URL with little other text, auto-scrape the web page!
+    url_match = re.search(r'https?://[^\s<>"\')]+', raw_text.strip())
+    if url_match and len(raw_text.strip()) < 350:
+        target_url = url_match.group(0)
+        scraped = fetch_and_scrape_url(target_url)
+        if scraped.get("success"):
+            raw_text = scraped["combined_text"]
+            scraped_title = scraped.get("title", "")
+            scraped_company = scraped.get("company", "")
+            if not source_url:
+                source_url = target_url
+
     emails = extract_emails(raw_text)
     urls = extract_urls(raw_text)
     is_job, job_reason = is_job_post(raw_text)
@@ -203,31 +270,35 @@ def parse_job_post(raw_text: str, source_url: str = "") -> Dict:
     first_few = " ".join(lines[:4])
     
     # Try finding title
-    title = "DevOps / Linux Administrator"
-    for role_candidate in ["Linux Administrator", "DevOps Engineer", "Cloud Engineer", "Site Reliability Engineer", "SRE", "Backend Engineer", "Python Developer"]:
-        if role_candidate.lower() in raw_text.lower():
-            title = role_candidate
-            break
+    title = scraped_title or "DevOps / Linux Administrator"
+    if not scraped_title or len(scraped_title) > 60:
+        for role_candidate in ["Linux Administrator", "DevOps Engineer", "Cloud Engineer", "Site Reliability Engineer", "SRE", "Backend Engineer", "Python Developer"]:
+            if role_candidate.lower() in raw_text.lower():
+                title = role_candidate
+                break
 
     # Try finding company
-    company = "Tech Startup"
-    m_comp = re.search(r'(?:at|@|join|company)\s+([A-Z0-9][a-zA-Z0-9&.\s-]{1,25}?)(?:\s+is|\s+in|\s+hiring|[.,\n!])', first_few, re.IGNORECASE)
-    if m_comp:
-        extracted = m_comp.group(1).strip()
-        if len(extracted) > 1 and not any(k in extracted.lower() for k in ["hiring", "we", "looking"]):
-            company = extracted
-    elif lines:
-        for l in lines[:3]:
-            m_lead = re.match(r'^([A-Z][a-zA-Z0-9&.\s-]{2,25}?)\s+(?:is hiring|hiring|announces|welcomes)', l, re.IGNORECASE)
-            if m_lead:
-                company = m_lead.group(1).strip()
-                break
+    company = scraped_company or "Tech Startup"
+    if not scraped_company or len(scraped_company) > 40:
+        m_comp = re.search(r'(?:at|@|join|company)\s+([A-Z0-9][a-zA-Z0-9&.\s-]{1,25}?)(?:\s+is|\s+in|\s+hiring|[.,\n!])', first_few, re.IGNORECASE)
+        if m_comp:
+            extracted = m_comp.group(1).strip()
+            if len(extracted) > 1 and not any(k in extracted.lower() for k in ["hiring", "we", "looking"]):
+                company = extracted
+        elif lines:
+            for l in lines[:3]:
+                m_lead = re.match(r'^([A-Z][a-zA-Z0-9&.\s-]{2,25}?)\s+(?:is hiring|hiring|announces|welcomes)', l, re.IGNORECASE)
+                if m_lead:
+                    company = m_lead.group(1).strip()
+                    break
 
     # Evaluate Fit
     fit_score, fit_reasons, hard_mismatches = evaluate_fit(raw_text, title)
 
     # Apply URLs
     apply_links = [u["url"] for u in urls if u["is_apply"]]
+    if source_url and source_url not in apply_links and any(k in source_url for k in ["linkedin", "greenhouse", "lever", "careers", "jobs"]):
+        apply_links.append(source_url)
     other_links = [u["url"] for u in urls if not u["is_apply"]]
 
     # Required Subject
