@@ -409,6 +409,52 @@ export const api = {
   },
 
   // Recruiters & Outreach
+  async getStartupFounders() {
+    const res = await fetch(`${API_BASE}/recruiters/founders`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to load startup founders');
+    return res.json();
+  },
+
+  async harvestStartupFounders() {
+    const res = await fetch(`${API_BASE}/recruiters/founders/harvest`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to harvest startup founders');
+    return res.json();
+  },
+
+  async dispatchFounderEmail(founderId: string, payload: { subject?: string; body?: string }) {
+    const res = await fetch(`${API_BASE}/recruiters/founders/${founderId}/dispatch`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to dispatch founder email' }));
+      throw new Error(err.detail || 'Failed to dispatch founder email');
+    }
+    return res.json();
+  },
+
+  async downloadFounderResume(founderId: string, filename?: string) {
+    const res = await fetch(`${API_BASE}/recruiters/founders/${founderId}/resume`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to download founder tailored resume');
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename || 'Harsh_Singh_Resume.pdf';
+    document.body.appendChild(a);
+    a.click();
+    window.URL.revokeObjectURL(url);
+    a.remove();
+  },
+
   async getRecruiters(search?: string) {
     const query = search ? `?search=${encodeURIComponent(search)}` : '';
     const res = await fetch(`${API_BASE}/recruiters${query}`, {

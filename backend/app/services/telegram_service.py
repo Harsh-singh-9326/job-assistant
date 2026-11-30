@@ -969,6 +969,32 @@ class TelegramBotService:
                                     self.send_message(chat_id, msg_resp)
                                     continue
 
+                                # 1B. Check if user requested Backdoor / Founders
+                                if text.lower().startswith("/backdoor") or text.lower().startswith("/founders") or text.lower() in ["founders", "backdoor"]:
+                                    user = await self.get_user_by_chat_id(chat_id)
+                                    if not user:
+                                        self.send_message(chat_id, "🔒 Please link your account first by sending your 6-digit connect code.")
+                                        continue
+                                    from app.services.backdoor_service import backdoor_service
+                                    async with AsyncSessionLocal() as db:
+                                        founders = await backdoor_service.get_startup_founders(db, user_id=user.id)
+                                        if not founders:
+                                            founders = await backdoor_service.harvest_startup_founders(db, user_id=user.id)
+
+                                        lines_msg = ["🚀 <b>Startup Founder Signals (Backdoor Mode)</b>\n"]
+                                        lines_msg.append("Here are high-growth startups hiring for Cloud & Linux infrastructure, with verified Founder/CTO direct emails:\n")
+                                        for idx, f in enumerate(founders[:5], 1):
+                                            lines_msg.append(
+                                                f"<b>{idx}. {f['company_name']}</b> ({f['stage']})\n"
+                                                f"👤 <b>{f['founder_name']}</b> • {f['founder_title']}\n"
+                                                f"✉️ <code>{f['founder_email']}</code>\n"
+                                                f"🎯 <i>{f['fit_headline']}</i>\n"
+                                                f"💡 {f['fit_rationale']}\n"
+                                            )
+                                        lines_msg.append("\n👉 Review & dispatch pitches with tailored 1-page ATS resumes directly from your dashboard: <code>http://103.135.121.152/recruiters</code>")
+                                        self.send_message(chat_id, "\n".join(lines_msg))
+                                    continue
+
                                 # 2. Check if message contains a connect code (e.g. 526012, /link 526012, AH-526012, etc.)
                                 potential_code = extract_connect_code(text)
                                 if potential_code:

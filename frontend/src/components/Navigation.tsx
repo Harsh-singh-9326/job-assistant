@@ -32,6 +32,7 @@ const navItems = [
   { label: 'Dashboard & Tinder', href: '/', icon: LayoutDashboard },
   { label: 'Job Stream', href: '/discovery', icon: Search },
   { label: 'LinkedIn Recruiter Posts', href: '/linkedin-outreach', icon: Linkedin },
+  { label: 'Founders & Recruiters (Backdoor)', href: '/recruiters', icon: Users },
   { label: 'Job Verification & Filter', href: '/verification', icon: FileCheck2 },
   { label: 'Applications & Pipeline', href: '/applications', icon: Send },
   { label: 'Email Outreach', href: '/email-outreach', icon: Mail },
