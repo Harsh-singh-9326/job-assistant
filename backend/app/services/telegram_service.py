@@ -253,10 +253,35 @@ class TelegramBotService:
 
         tech_focus = ", ".join(matched_tools[:4]) if matched_tools else "Linux server administration, KVM virtualization, and AWS cloud infrastructure"
 
-        # Clean job title: remove hashtags, colons, announcement phrases, emojis
-        clean_title = re.sub(r'#[A-Za-z0-9_]+', '', job_title)
-        clean_title = re.sub(r'(?i)we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now|urgent\s+requirement', '', clean_title)
-        clean_title = re.sub(r'[\U00010000-\U0010ffff]|[\u2600-\u27bf]', '', clean_title).strip(' -:|•#')
+        # Clean job title: remove newlines, hashtags, promotional slogans, emojis
+        clean_title = re.sub(r'[\r\n]+', ' ', job_title)
+        clean_title = re.sub(r'#[A-Za-z0-9_]+', '', clean_title)
+        clean_title = re.sub(r'(?i)build\s+your\s+future\s+(?:in\s+)?|transform\s+your\s+career\s+(?:in\s+)?|career\s+opportunity\s+(?:in\s+)?|we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now|urgent\s+requirement', '', clean_title)
+        clean_title = re.sub(r'[\U00010000-\U0010ffff]|[\u2600-\u27bf]', '', clean_title).strip(' -:|•#!')
+        clean_title = " ".join(clean_title.split())
+
+        # If clean_title is a marketing slogan, headline banner, or excessively long, normalize to canonical role
+        title_lower = clean_title.lower()
+        is_headline = (
+            "!" in clean_title
+            or any(s in title_lower for s in ["future", "career", "join", "opportunity", "hiring", "unleash", "build", "the f", "urgent"])
+            or len(clean_title.split()) > 5
+            or ("&" in clean_title and not any(r in title_lower for r in ["engineer", "associate", "administrator", "specialist"]))
+        )
+        if is_headline:
+            if "devops" in title_lower:
+                clean_title = "Junior DevOps Engineer"
+            elif "cloud" in title_lower:
+                clean_title = "Cloud Infrastructure Engineer"
+            elif "linux" in title_lower:
+                clean_title = "Linux Administrator"
+            elif "sre" in title_lower or "reliability" in title_lower:
+                clean_title = "Site Reliability Engineer"
+            elif "platform" in title_lower:
+                clean_title = "Platform Engineer"
+            else:
+                clean_title = "DevOps Engineer"
+
         if not clean_title or len(clean_title) < 3 or clean_title.startswith("http"):
             clean_title = "DevOps Engineer"
 
@@ -275,7 +300,9 @@ class TelegramBotService:
             company_phrase = f"the {clean_title} position at {company_name}"
             contribute_phrase = f"{company_name}'s team"
 
+        # Subject line guaranteed strictly single line with no \r or \n
         email_subject = f"Application: {clean_title} - Harsh Singh"
+        email_subject = " ".join(email_subject.replace("\r", " ").replace("\n", " ").split()).strip()
         email_body = (
             f"Dear Hiring Team,\n\n"
             f"I am writing to express my strong interest in {company_phrase}.\n\n"
@@ -467,6 +494,14 @@ class TelegramBotService:
         }
 
         # Check for role in text lines (ignoring URLs and hashtag lines completely)
+        PROMOTIONAL_SLOGANS = [
+            "build your future", "future in", "career in", "transform your",
+            "grow your career", "unlock your", "career opportunity", "walk in", "walk-in",
+            "immediate hiring", "urgent opening", "urgent requirement", "we are hiring",
+            "we're hiring", "hiring now", "hiring alert", "looking for talented", "join our team",
+            "great opportunity", "opening for", "openings for"
+        ]
+
         detected_role = None
         for l in lines:
             if l.startswith("http://") or l.startswith("https://") or l.startswith("#") or "#" in l:
@@ -476,8 +511,14 @@ class TelegramBotService:
             # Split pipe or dash separated headline chunks
             chunks = [c.strip() for c in re.split(r'\||—|-', clean_l) if c.strip()]
             for ch in chunks:
-                ch_clean = re.sub(r'^(?:we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now|hiring\s+alert|urgent\s+requirement|looking\s+for|role\s*:?|position\s*:?)\s*[:\-]?\s*', '', ch, flags=re.I).strip(' -:|•#')
+                ch_clean = re.sub(r'^(?:we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now|hiring\s+alert|urgent\s+requirement|looking\s+for|role\s*:?|position\s*:?)\s*[:\-]?\s*', '', ch, flags=re.I).strip(' -:|•#!')
+                ch_clean = " ".join(ch_clean.replace("\r", " ").replace("\n", " ").split())
                 ch_lower = ch_clean.lower()
+
+                # Skip promotional slogans so slogans never become job titles
+                if any(s in ch_lower for s in PROMOTIONAL_SLOGANS):
+                    continue
+
                 if any(r in ch_lower for r in ["devops", "cloud engineer", "linux administrator", "linux engineer", "sre", "platform engineer", "systems engineer", "aws engineer", "cloud support", "infrastructure engineer"]):
                     if len(ch_clean.split()) <= 6 and ch_clean.lower() not in FORBIDDEN_COMPANIES:
                         if not any(ch_clean.lower().startswith(x) for x in ["1-", "2-", "3-", "exp", "core"]):
@@ -499,9 +540,26 @@ class TelegramBotService:
                     if li_m.group(2) and (company == "Tech Employer" or not company):
                         company = re.sub(r'\b\d+\b', '', li_m.group(2)).replace('-', ' ').strip().title()
 
-        # Sanitize role: strip hashtags, headlines, trailing symbols
+        # Sanitize role: strip newlines, hashtags, headlines, trailing symbols
+        role = re.sub(r'[\r\n]+', ' ', role)
         role = re.sub(r'#[A-Za-z0-9_]+', '', role)
-        role = re.sub(r'(?i)we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now|urgent\s+requirement', '', role).strip(' |-:•#')
+        role = re.sub(r'(?i)build\s+your\s+future\s+(?:in\s+)?|we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now|urgent\s+requirement', '', role).strip(' |-:•#!')
+        role = " ".join(role.split())
+
+        # If role is still slogan-heavy or long, normalize to canonical target role
+        role_lower = role.lower()
+        if any(sl in role_lower for sl in ["build your future", "future in", "career in", "join our"]) or len(role) > 40:
+            if "devops" in role_lower:
+                role = "Junior DevOps Engineer"
+            elif "cloud" in role_lower:
+                role = "Cloud Infrastructure Engineer"
+            elif "linux" in role_lower:
+                role = "Linux Administrator"
+            elif "sre" in role_lower:
+                role = "Site Reliability Engineer"
+            else:
+                role = "DevOps Engineer"
+
         if not role or len(role) < 3:
             role = "DevOps Engineer"
 
@@ -857,8 +915,9 @@ class TelegramBotService:
                 candidate_phone = "+91 9326707697"
 
                 clean_cand = re.sub(r'[^a-zA-Z0-9]+', '_', candidate_name.strip()).strip('_')
-                clean_org = re.sub(r'[^a-zA-Z0-9]+', '_', (job.company_name or "Company").strip()).strip('_')
-                clean_role = re.sub(r'[^a-zA-Z0-9]+', '_', (job.title or "DevOps_Engineer").strip()).strip('_')
+                clean_org = re.sub(r'[^a-zA-Z0-9]+', '_', (job.company_name or "Company").strip()).strip('_')[:30]
+                clean_role = re.sub(r'[\r\n]+', '_', (job.title or "DevOps_Engineer").strip())
+                clean_role = re.sub(r'[^a-zA-Z0-9]+', '_', clean_role).strip('_')[:40]
                 attachment_name = f"{clean_cand}_{clean_org}_{clean_role}_Resume.pdf"
 
                 attachment_bytes = None
@@ -871,6 +930,8 @@ class TelegramBotService:
 
                     # Generate JD-tailored subject & body
                     subject, body_text = self.generate_jd_tailored_pitch(job.title, job.company_name, job.description_raw or "")
+                    subject = " ".join(subject.replace("\r", " ").replace("\n", " ").split()).strip()
+                    recipient = "".join(recipient.replace("\r", "").replace("\n", "").split()).strip()
 
                     send_res = email_service.send_email(
                         smtp_host=cred.get("smtp_host", "smtp.gmail.com"),

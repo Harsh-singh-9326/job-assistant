@@ -84,6 +84,8 @@ class OutreachService:
         if not body:
             subject, body = self._default_template(user, profile, recruiter, channel, job_title)
 
+        subject = " ".join(str(subject or "Career Inquiry").replace("\r", " ").replace("\n", " ").split()).strip()
+
         message = OutreachMessage(
             recruiter_id=recruiter.id,
             user_id=user.id,

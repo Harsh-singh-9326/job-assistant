@@ -205,10 +205,15 @@ class EmailService:
 
             server.login(username, password)
 
+            # Strict RFC 5322 header sanitation: completely eliminate \r and \n from headers
+            clean_subject = " ".join(str(subject or "Application").replace("\r", " ").replace("\n", " ").split()).strip()
+            clean_from = " ".join(str(from_name or username).replace("\r", " ").replace("\n", " ").split()).strip()
+            clean_to = "".join(str(to_email or "").replace("\r", "").replace("\n", "").split()).strip()
+
             msg = MIMEMultipart()
-            msg["Subject"] = subject
-            msg["From"] = f"{from_name or username} <{username}>"
-            msg["To"] = to_email
+            msg["Subject"] = clean_subject
+            msg["From"] = f"{clean_from} <{username}>"
+            msg["To"] = clean_to
 
             msg.attach(MIMEText(body_text, "plain"))
 

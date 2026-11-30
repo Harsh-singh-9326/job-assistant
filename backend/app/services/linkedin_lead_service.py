@@ -633,6 +633,8 @@ class LinkedInLeadService:
         if len(subject) > 70:
             subject = f"Application: {post.extracted_job_title} - Harsh Singh"
 
+        subject = " ".join(subject.replace("\r", " ").replace("\n", " ").split()).strip()
+
         recruiter_first = post.author_name.split()[0] if post.author_name else "Hiring Team"
         greeting = f"Dear {recruiter_first}," if recruiter_first and recruiter_first.lower() != "technical" else "Dear Hiring Team,"
 
@@ -898,6 +900,7 @@ class LinkedInLeadService:
 
         subject, default_body = self.generate_recruiter_email(post, user, profile)
         final_subject = custom_subject.strip() if custom_subject and custom_subject.strip() else subject
+        final_subject = " ".join(final_subject.replace("\r", " ").replace("\n", " ").split()).strip()
         final_body = custom_body.strip() if custom_body and custom_body.strip() else default_body
 
         clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', post.company_name).strip('_')
