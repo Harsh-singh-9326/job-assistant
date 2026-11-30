@@ -4,6 +4,7 @@ from typing import AsyncGenerator
 from httpx import AsyncClient, ASGITransport
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
+from sqlalchemy import text
 from app.core.database import Base, get_db
 from app.main import app
 from app.models.user import User
@@ -21,8 +22,10 @@ TestSessionLocal = async_sessionmaker(bind=test_engine, class_=AsyncSession, exp
 @pytest.fixture(scope="function")
 async def test_db() -> AsyncGenerator[AsyncSession, None]:
     async with test_engine.begin() as conn:
+        await conn.execute(text("PRAGMA foreign_keys = OFF"))
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text("PRAGMA foreign_keys = ON"))
 
     async with TestSessionLocal() as session:
         yield session

@@ -33,5 +33,8 @@ async def trigger_cycle(
     elif cycle_clean == "evening":
         background_tasks.add_task(autonomous_scheduler.evening_cycle)
         return {"status": "triggered", "cycle": "evening", "message": "Evening Audit & Report cycle dispatched."}
+    elif cycle_clean in ["four_hour", "four-hour", "4hr", "learning", "discovery"]:
+        background_tasks.add_task(autonomous_scheduler.four_hour_discovery_and_learning_cycle)
+        return {"status": "triggered", "cycle": "four_hour", "message": "4-Hour Autonomous Learning & Recruiter Discovery cycle dispatched."}
     else:
-        raise HTTPException(status_code=400, detail="Invalid cycle name. Expected 'morning', 'afternoon', or 'evening'.")
+        raise HTTPException(status_code=400, detail="Invalid cycle name. Expected 'morning', 'afternoon', 'evening', or 'four_hour'.")

@@ -85,7 +85,7 @@ async def crawl_linkedin_posts(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    posts = await linkedin_lead_service.crawl_and_sync_recruitment_posts(db, user_id=current_user.id)
+    posts = await linkedin_lead_service.crawl_and_sync_recruitment_posts(db, user_id=current_user.id, force_refresh=True)
     return {
         "status": "success",
         "message": f"Crawled and analyzed {len(posts)} recruiter posts from LinkedIn hiring streams.",

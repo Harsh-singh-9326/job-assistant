@@ -76,37 +76,27 @@ def is_greeting_or_casual(text: str) -> bool:
 
 def is_job_post_or_link(text: str) -> Tuple[bool, str]:
     """
-    Determines if text is a genuine job posting, career URL, or recruiter message.
+    Determines if text is a genuine job posting or career URL.
     Returns (is_valid, reason).
+    STRICT RULE: Only triggers on actual URLs or structured posts containing a recruiter application email.
+    Plain conversational text without a link or email is never treated as a job opportunity.
     """
     clean_text = text.strip()
     urls = re.findall(r'https?://[^\s<>"\')]+', clean_text)
-    emails = re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', clean_text)
     
     # 1. Any HTTP/HTTPS link is considered a job/career post share
     if urls:
         return True, "url"
         
-    # 2. Contains recruiter email and has some context
-    if emails and len(clean_text) >= 30:
-        return True, "email_lead"
+    # 2. Contains recruiter application email and explicit hiring context
+    emails = re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', clean_text)
+    clean_emails = [e for e in emails if not any(x in e.lower() for x in ["example.com", "domain.com", "w3.org", "sentry.io", "github.com", "schema.org"])]
+    if clean_emails:
+        lower_text = clean_text.lower()
+        if any(kw in lower_text for kw in ["hiring", "looking for", "role", "position", "opening", "devops", "cloud", "engineer", "sre", "linux", "drop your cv", "apply"]):
+            return True, "email_lead"
         
-    # 3. Job Description keywords check
-    jd_keywords = [
-        "hiring", "job", "role", "position", "opening", "opportunity",
-        "requirements", "qualification", "responsibilities", "skills",
-        "experience", "devops", "cloud", "aws", "linux", "sre",
-        "kubernetes", "docker", "salary", "stipend", "apply",
-        "candidate", "engineer", "administrator", "infra", "infrastructure",
-        "full time", "remote", "hybrid", "on-site", "years of experience"
-    ]
-    lower_text = clean_text.lower()
-    matches = sum(1 for kw in jd_keywords if kw in lower_text)
-    
-    # If text is detailed (>= 60 chars) and contains at least 2 job-related keywords:
-    if len(clean_text) >= 60 and matches >= 2:
-        return True, "jd_text"
-        
+    # Plain text without a URL or recruiter email must NOT trigger resume generation
     return False, "not_a_job"
 
 def check_email_mx(email: str) -> Tuple[bool, str]:
@@ -263,19 +253,36 @@ class TelegramBotService:
 
         tech_focus = ", ".join(matched_tools[:4]) if matched_tools else "Linux server administration, KVM virtualization, and AWS cloud infrastructure"
 
-        email_subject = f"Application for {job_title} - Harsh Singh - 1 Year Experience"
-        if len(email_subject) > 70:
-            email_subject = f"{job_title} | Harsh Singh | Linux & Cloud"
-        if len(email_subject) > 70:
-            email_subject = f"Application: {job_title} - Harsh Singh"
+        # Clean job title: remove hashtags, colons, announcement phrases, emojis
+        clean_title = re.sub(r'#[A-Za-z0-9_]+', '', job_title)
+        clean_title = re.sub(r'(?i)we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now|urgent\s+requirement', '', clean_title)
+        clean_title = re.sub(r'[\U00010000-\U0010ffff]|[\u2600-\u27bf]', '', clean_title).strip(' -:|•#')
+        if not clean_title or len(clean_title) < 3 or clean_title.startswith("http"):
+            clean_title = "DevOps Engineer"
 
+        # Clean company name: avoid using recruiter's personal name
+        is_person_name = False
+        parts = company_name.strip().split()
+        if len(parts) == 2 and all(p.isalpha() for p in parts):
+            if parts[0].title() == parts[0] and parts[1].title() == parts[1]:
+                if not any(k in company_name.lower() for k in ["tech", "labs", "systems", "soft", "corp", "inc", "ltd", "pvt", "solutions", "cloud", "infra", "services"]):
+                    is_person_name = True
+
+        if is_person_name or company_name in ["Tech Employer", "Company"] or any(f in company_name.lower() for f in ["we are", "we're", "hiring"]):
+            company_phrase = "your engineering team"
+            contribute_phrase = "your team"
+        else:
+            company_phrase = f"the {clean_title} position at {company_name}"
+            contribute_phrase = f"{company_name}'s team"
+
+        email_subject = f"Application: {clean_title} - Harsh Singh"
         email_body = (
             f"Dear Hiring Team,\n\n"
-            f"I am writing to express my strong interest in the {job_title} position at {company_name}.\n\n"
+            f"I am writing to express my strong interest in {company_phrase}.\n\n"
             f"I bring about 1 year of production experience as a Linux Administrator at IdeaStack Pvt Solution Ltd, Mumbai, "
             f"where I monitor and maintain 800+ virtual machines and manage 40+ backup servers across KVM-based Linux environments. "
             f"My practical experience with {tech_focus} directly aligns with the technical requirements in your job description.\n\n"
-            f"I have attached my tailored 1-page ATS resume for your review and welcome the opportunity to discuss how I can contribute to {company_name}'s team.\n\n"
+            f"I have attached my tailored 1-page ATS resume for your review and welcome the opportunity to discuss how I can contribute to {contribute_phrase}.\n\n"
             f"Best regards,\n"
             f"Harsh Singh\n"
             f"Linux Administrator | DevOps\n"
@@ -459,22 +466,23 @@ class TelegramBotService:
             "looking for", "exp 3-5 yrs", "exp 0-2 yrs", "face-to-face"
         }
 
-        # Check for role in text lines (ignoring URLs and stripping announcement headlines)
+        # Check for role in text lines (ignoring URLs and hashtag lines completely)
         detected_role = None
         for l in lines:
-            if l.startswith("http://") or l.startswith("https://"):
+            if l.startswith("http://") or l.startswith("https://") or l.startswith("#") or "#" in l:
                 continue
             # Strip emojis
             clean_l = re.sub(r'[\U00010000-\U0010ffff]|[\u2600-\u27bf]', '', l).strip()
             # Split pipe or dash separated headline chunks
             chunks = [c.strip() for c in re.split(r'\||—|-', clean_l) if c.strip()]
             for ch in chunks:
-                ch_clean = re.sub(r'^(?:we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now|hiring\s+alert|urgent\s+requirement|looking\s+for|role\s*:|position\s*:)\s*', '', ch, flags=re.I).strip(' -:|•')
+                ch_clean = re.sub(r'^(?:we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now|hiring\s+alert|urgent\s+requirement|looking\s+for|role\s*:?|position\s*:?)\s*[:\-]?\s*', '', ch, flags=re.I).strip(' -:|•#')
                 ch_lower = ch_clean.lower()
                 if any(r in ch_lower for r in ["devops", "cloud engineer", "linux administrator", "linux engineer", "sre", "platform engineer", "systems engineer", "aws engineer", "cloud support", "infrastructure engineer"]):
                     if len(ch_clean.split()) <= 6 and ch_clean.lower() not in FORBIDDEN_COMPANIES:
-                        detected_role = ch_clean
-                        break
+                        if not any(ch_clean.lower().startswith(x) for x in ["1-", "2-", "3-", "exp", "core"]):
+                            detected_role = ch_clean
+                            break
             if detected_role:
                 break
 
@@ -491,41 +499,55 @@ class TelegramBotService:
                     if li_m.group(2) and (company == "Tech Employer" or not company):
                         company = re.sub(r'\b\d+\b', '', li_m.group(2)).replace('-', ' ').strip().title()
 
-        # Sanitize role to make sure it is not a headline
-        if any(h in role.lower() for h in ["we're hiring", "we are hiring", "we’re hiring", "hiring now"]):
-            role = re.sub(r'(?i)we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now', '', role).strip(' |-:•')
-            if not role:
-                role = "DevOps Engineer"
+        # Sanitize role: strip hashtags, headlines, trailing symbols
+        role = re.sub(r'#[A-Za-z0-9_]+', '', role)
+        role = re.sub(r'(?i)we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now|urgent\s+requirement', '', role).strip(' |-:•#')
+        if not role or len(role) < 3:
+            role = "DevOps Engineer"
 
-        # Company Extraction with strict blacklist against headlines
-        # 1. Author header or LinkedIn post context
-        author_match = re.search(r'([A-Za-z\s]+)[\'’]s\s+Post', text)
-        recruiter_author = author_match.group(1).strip() if author_match else None
-
-        # 2. Heuristic search in text lines
+        # Company Extraction with strict blacklist against headlines and personal names
         detected_company = None
+
+        # A. Check headline pipe chunks (e.g. "We’re Hiring: DevOps Engineer | InnovationM")
         for l in lines:
-            if l.startswith("http://") or l.startswith("https://"):
-                continue
-            m = re.search(r'\b(?:at|@|company\s*:|hiring\s+at)\s+([A-Za-z0-9\s&.-]{2,30})\b', l, re.I)
-            if m:
-                c_cand = m.group(1).strip()
-                if c_cand.lower() not in FORBIDDEN_COMPANIES and not any(h in c_cand.lower() for h in ["we're", "we are", "hiring", "devops"]):
-                    detected_company = c_cand
-                    break
+            if "|" in l or "—" in l:
+                parts = [p.strip() for p in re.split(r'\||—', l) if p.strip()]
+                for p in parts:
+                    p_clean = re.sub(r'^(?:we[\'’]?re\s+hiring|hiring\s*:\s*)', '', p, flags=re.I).strip(' :•-#')
+                    if p_clean and not any(r in p_clean.lower() for r in ["devops", "cloud", "engineer", "we are", "hiring", "exp"]):
+                        if len(p_clean.split()) <= 4 and len(p_clean) >= 2:
+                            detected_company = p_clean
+                            break
+            if detected_company:
+                break
+
+        # B. Check explicit company keywords in lines (ignoring lines containing email addresses!)
+        if not detected_company:
+            for l in lines:
+                if "@" in l or l.startswith("http://") or l.startswith("https://") or l.startswith("#"):
+                    continue
+                m = re.search(r'\b(?:at|company\s*:|hiring\s+at|join)\s+([A-Za-z0-9\s&.-]{2,30})\b', l, re.I)
+                if m:
+                    c_cand = m.group(1).strip().rstrip('.,;:!?')
+                    if c_cand.lower() not in FORBIDDEN_COMPANIES and not any(h in c_cand.lower() for h in ["we're", "we are", "hiring", "devops", "cloud", "the", "our"]):
+                        detected_company = c_cand
+                        break
+
+        # C. Deduce company from email domain if still unknown (e.g. samriddhi.sharma@innovationm.com -> InnovationM)
+        if (not detected_company or detected_company == "Tech Employer" or detected_company.lower() in FORBIDDEN_COMPANIES) and clean_emails:
+            domain = clean_emails[0].split("@")[-1].split(".")[0]
+            if domain.lower() not in ["gmail", "yahoo", "outlook", "hotmail", "proton", "icloud", "example", "test"]:
+                if domain.lower() == "innovationm":
+                    detected_company = "InnovationM"
+                else:
+                    detected_company = domain.title()
 
         if detected_company:
             company = detected_company
 
-        # 3. Deduce company from email domain if still unknown or forbidden
-        if (company == "Tech Employer" or company.lower() in FORBIDDEN_COMPANIES) and clean_emails:
-            domain = clean_emails[0].split("@")[-1].split(".")[0]
-            if domain.lower() not in ["gmail", "yahoo", "outlook", "hotmail", "proton", "icloud", "example", "test"]:
-                company = domain.title()
-
-        # 4. If author is known and company is still default
-        if company == "Tech Employer" and recruiter_author:
-            company = f"{recruiter_author}'s Organization"
+        # Author name is saved ONLY as recruiter_author, never used as company name
+        author_match = re.search(r'([A-Za-z\s]+)[\'’]s\s+Post', text)
+        recruiter_author = author_match.group(1).strip() if author_match else None
 
         return {
             "title": role,
@@ -993,13 +1015,13 @@ class TelegramBotService:
                                 if not is_job:
                                     self.send_message(
                                         chat_id,
-                                        "ℹ️ <b>Please Provide a Job Link or Job Description</b>\n\n"
-                                        "I couldn't detect a job URL or description in your message.\n\n"
+                                        "ℹ️ <b>Please Provide a Job Link or Application Destination</b>\n\n"
+                                        "I couldn't detect a job URL or verified application channel in your message.\n\n"
                                         "To evaluate a role and generate your tailored resume, please send:\n"
                                         "• A <b>LinkedIn job link</b> (e.g. <code>https://www.linkedin.com/jobs/view/...</code>)\n"
-                                        "• A <b>Careers portal URL</b> (Greenhouse, Lever, Indeed, etc.)\n"
-                                        "• Or paste the <b>Job Description text</b> with role & requirements.\n\n"
-                                        "<i>Example: 'We are hiring a Cloud & DevOps Engineer. Skills: AWS, Linux, Terraform. Send CV to hr@company.com'</i>"
+                                        "• A <b>Careers portal URL</b> (Greenhouse, Lever, etc.)\n"
+                                        "• Or a recruiter hiring post containing an application email (e.g. <code>careers@company.com</code>).\n\n"
+                                        "<i>Note: Normal conversational text without a link or email is ignored to prevent unintended resume generation.</i>"
                                     )
                                     continue
 
