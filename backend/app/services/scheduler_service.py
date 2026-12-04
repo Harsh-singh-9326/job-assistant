@@ -123,7 +123,7 @@ class AutonomousScheduler:
         1. Harvests fresh LinkedIn recruiter posts (r3600 & r86400) for Cloud, DevOps, Linux, and SRE.
         2. Refreshes publication timestamps and adds newly discovered high-match hiring opportunities.
         3. Learns from employer skill trends across discovered vacancies (Linux, AWS, Docker, KVM, Kubernetes).
-        4. Synthesizes 1-page ATS resumes and drafts JD-tailored outreach emails for Harsh Singh.
+        4. Synthesizes 1-page ATS resumes and drafts JD-tailored outreach emails for Alex Sharma.
         5. Syncs and verifies opportunities through the Job Verification Engine.
         """
         logger.info("Starting 4-Hour Autonomous Learning & Recruiter Discovery Cycle...")

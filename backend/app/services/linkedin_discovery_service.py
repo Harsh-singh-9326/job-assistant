@@ -251,7 +251,7 @@ class LinkedInDiscoveryEngine:
             title_score = 15.0
 
         # Factor 2: Technical Skill Match (Max 30 pts)
-        # Harsh Singh's verified skills: Linux, AWS, KVM, Docker, Kubernetes, Python, Bash, CI/CD, Networking, Terraform
+        # the candidate's verified skills: Linux, AWS, KVM, Docker, Kubernetes, Python, Bash, CI/CD, Networking, Terraform
         skill_hits = 0
         for s in CANDIDATE_CORE_SKILLS:
             if s in content or s in skills:
@@ -259,7 +259,7 @@ class LinkedInDiscoveryEngine:
         skill_score = min(30.0, round((skill_hits / 5.0) * 30.0, 1))
 
         # Factor 3: Experience Compatibility (Max 20 pts)
-        # Harsh Singh has ~1 year of experience (ideal: 0-2 years)
+        # Alex Sharma has ~1 year of experience (ideal: 0-2 years)
         exp_score = 18.0
         if any(w in exp_str for w in ["0-1", "0-2", "1-2", "1-3", "fresher", "entry", "graduate"]):
             exp_score = 20.0

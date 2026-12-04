@@ -141,16 +141,16 @@ class ATSResumeOptimizer:
         cover_letter = optimized_data.get("cover_letter_text") or self._generate_default_cover_letter(user, profile, job)
         
         # Primary candidate email for outreach & resumes
-        candidate_email = "HarshS9326@gmail.com" if (user.email == "hsinghhsbhai@gmail.com" or "harsh" in (user.full_name or "").lower()) else user.email
+        candidate_email = user.email or "alex.sharma@example.com"
 
         doc_data = {
-            "full_name": user.full_name or "HARSH SINGH",
+            "full_name": user.full_name or "ALEX SHARMA",
             "email": candidate_email,
-            "phone": profile.phone or "+91 9326707697",
+            "phone": profile.phone or "+91 9876543210",
             "location": profile.location or "Mumbai, India",
-            "linkedin_url": profile.linkedin_url or "https://www.linkedin.com/in/harsh-singh-11947b2ab/",
-            "github_url": profile.github_url or "https://github.com/Harsh-singh-9326",
-            "portfolio_url": "https://harshsingh9326.lovable.app/",
+            "linkedin_url": profile.linkedin_url or "https://www.linkedin.com/in/alex-sharma",
+            "github_url": profile.github_url or "https://github.com/alex-sharma",
+            "portfolio_url": "https://alexsharma.dev",
             "role": job.title,
             "company": job.company_name,
             "targeted_summary": targeted_summary,
@@ -161,7 +161,7 @@ class ATSResumeOptimizer:
             "educations": educations_raw
         }
         
-        cand_name = re.sub(r'[^a-zA-Z0-9]+', '_', (user.full_name or "Harsh_Singh").strip()).strip('_')
+        cand_name = re.sub(r'[^a-zA-Z0-9]+', '_', (user.full_name or "Candidate").strip()).strip('_')
         org_name = re.sub(r'[^a-zA-Z0-9]+', '_', (job.company_name or "Company").strip()).strip('_')
         role_name = re.sub(r'[^a-zA-Z0-9]+', '_', (job.title or "Role").strip()).strip('_')
         
@@ -249,7 +249,7 @@ class ATSResumeOptimizer:
         }
 
     def _generate_default_cover_letter(self, user: User, profile: UserProfile, job: JobPosting) -> str:
-        candidate_email = "HarshS9326@gmail.com" if (user.email == "hsinghhsbhai@gmail.com" or "harsh" in (user.full_name or "").lower()) else user.email
+        candidate_email = user.email or "alex.sharma@example.com"
         return f"""Dear Hiring Team at {job.company_name},
 
 I am writing to express my enthusiasm for the {job.title} opportunity at {job.company_name}.
@@ -261,9 +261,9 @@ I am particularly drawn to {job.company_name}'s focus on engineering excellence 
 Thank you for your time and consideration.
 
 Sincerely,
-{user.full_name or 'Harsh Singh'}
+{user.full_name or 'Alex Sharma'}
 {candidate_email}
-+91 9326707697
++91 9876543210
 """
 
 ats_optimizer = ATSResumeOptimizer()

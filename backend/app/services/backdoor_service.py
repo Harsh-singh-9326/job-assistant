@@ -28,7 +28,7 @@ STARTUP_FOUNDER_SIGNALS = [
         "linkedin_url": "https://www.linkedin.com/in/harshit-joshi-kubescale",
         "location": "Bengaluru / Remote - India",
         "fit_headline": "99% Fit • KVM Hypervisors & Linux Virtualization",
-        "fit_rationale": "KubeScale is building automated bare-metal KVM hypervisors. Harsh Singh's background managing 800+ VMs and KVM virtualization at IdeaStack is a 1-to-1 match for their core engineering needs.",
+        "fit_rationale": "KubeScale is building automated bare-metal KVM hypervisors. the candidate's background managing 800+ VMs and KVM virtualization at Acme Cloud Systems is a 1-to-1 match for their core engineering needs.",
         "recent_signal": "Recently raised $2.5M Seed round from Peak XV to expand cloud virtualization engineering.",
         "required_skills": ["Linux", "KVM", "Kubernetes", "Python", "Virtualization"]
     },
@@ -42,7 +42,7 @@ STARTUP_FOUNDER_SIGNALS = [
         "linkedin_url": "https://www.linkedin.com/in/anand-kulkarni-mesh",
         "location": "Mumbai / Remote - India",
         "fit_headline": "99% Fit • WireGuard Mesh & Linux Server Administration",
-        "fit_rationale": "Building zero-trust network meshes on Linux. Directly matches Harsh's production WireGuard VPN mesh implementation and network security routing experience.",
+        "fit_rationale": "Building zero-trust network meshes on Linux. Directly matches the candidate's production WireGuard VPN mesh implementation and network security routing experience.",
         "recent_signal": "Launched enterprise software-defined WireGuard mesh gateway with 50+ beta customer deployments.",
         "required_skills": ["Linux", "WireGuard", "Networking", "VPN", "Bash"]
     },
@@ -56,7 +56,7 @@ STARTUP_FOUNDER_SIGNALS = [
         "linkedin_url": "https://www.linkedin.com/in/vikas-sharma-hypercloud",
         "location": "Bengaluru / Pune - India",
         "fit_headline": "97% Fit • AWS Observability, Prometheus & CloudWatch",
-        "fit_rationale": "Scaling real-time alert triage and telemetry across AWS environments. Harsh has hands-on AWS monitoring (CloudWatch, Prometheus, Grafana) and incident troubleshooting experience.",
+        "fit_rationale": "Scaling real-time alert triage and telemetry across AWS environments. Matches hands-on AWS monitoring (CloudWatch, Prometheus, Grafana) and incident troubleshooting experience.",
         "recent_signal": "Closed $6.5M Series A round to scale multi-cloud monitoring and hire early platform engineers.",
         "required_skills": ["AWS", "Linux", "Prometheus", "Grafana", "CloudWatch"]
     },
@@ -70,7 +70,7 @@ STARTUP_FOUNDER_SIGNALS = [
         "linkedin_url": "https://www.linkedin.com/in/tanvi-roy-infrapilot",
         "location": "Bengaluru / Remote - India",
         "fit_headline": "98% Fit • Docker Containers & GitHub Actions CI/CD",
-        "fit_rationale": "InfraPilot builds developer automation agents. Harsh's daily work building CI/CD workflows with GitHub Actions and Docker container provisioning aligns seamlessly.",
+        "fit_rationale": "InfraPilot builds developer automation agents. the candidate's daily work building CI/CD workflows with GitHub Actions and Docker container provisioning aligns seamlessly.",
         "recent_signal": "Backed by Y Combinator alumni and Lightspeed India for autonomous cloud release orchestration.",
         "required_skills": ["Docker", "GitHub Actions", "CI/CD", "Linux", "Python"]
     },
@@ -84,7 +84,7 @@ STARTUP_FOUNDER_SIGNALS = [
         "linkedin_url": "https://www.linkedin.com/in/siddharth-mehta-zeroops",
         "location": "Mumbai, Maharashtra - India",
         "fit_headline": "99% Fit • 40+ Backup Servers & Linux Disaster Recovery",
-        "fit_rationale": "Specializes in automated server backup rotations and disaster recovery. Harsh directly manages 40+ backup servers and prevents node downtime at IdeaStack.",
+        "fit_rationale": "Specializes in automated server backup rotations and disaster recovery. Matches production experience managing backup infrastructure and preventing node downtime.",
         "recent_signal": "Secured $2M Seed funding to build failover resilience software for enterprise Linux servers.",
         "required_skills": ["Linux", "Backup Servers", "KVM", "Shell Scripting", "DR"]
     },
@@ -98,7 +98,7 @@ STARTUP_FOUNDER_SIGNALS = [
         "linkedin_url": "https://www.linkedin.com/in/aditya-singhal-edgegrid",
         "location": "Delhi NCR / Remote - India",
         "fit_headline": "96% Fit • High-Density Linux VM Fleets & Server Health",
-        "fit_rationale": "Scaling physical edge nodes across India. Harsh's hands-on management of 800+ virtual machines provides exact practical experience needed for their infrastructure team.",
+        "fit_rationale": "Scaling physical edge nodes across India. the candidate's hands-on management of 800+ virtual machines provides exact practical experience needed for their infrastructure team.",
         "recent_signal": "Deployed 200+ edge server racks across Tier-1 and Tier-2 Indian data centers.",
         "required_skills": ["Linux", "Virtualization", "Networking", "KVM", "Monitoring"]
     },
@@ -112,7 +112,7 @@ STARTUP_FOUNDER_SIGNALS = [
         "linkedin_url": "https://www.linkedin.com/in/gaurav-taneja-cloudnative",
         "location": "Pune / Remote - India",
         "fit_headline": "97% Fit • Linux Kernel Diagnostics, iptables & Security",
-        "fit_rationale": "Focuses on Linux operating system hardening and container sandbox isolation. Harsh has practical experience with OS diagnostics, firewall rules, and security configurations.",
+        "fit_rationale": "Focuses on Linux operating system hardening and container sandbox isolation. Matches practical experience with OS diagnostics, firewall rules, and security configurations.",
         "recent_signal": "Open-sourced popular cloud security analyzer and onboarding enterprise pilot customers.",
         "required_skills": ["Linux", "Docker", "Security", "Bash", "Kernel Diagnostics"]
     },
@@ -126,7 +126,7 @@ STARTUP_FOUNDER_SIGNALS = [
         "linkedin_url": "https://www.linkedin.com/in/pooja-agarwal-datafast",
         "location": "Bengaluru / Mumbai - India",
         "fit_headline": "96% Fit • Linux Disk I/O Tuning & High-Availability Systems",
-        "fit_rationale": "Provides managed database hosting with strict SLA requirements. Harsh's background in server uptime monitoring and Linux diagnostics aligns with their platform needs.",
+        "fit_rationale": "Provides managed database hosting with strict SLA requirements. the candidate's background in server uptime monitoring and Linux diagnostics aligns with their platform needs.",
         "recent_signal": "Series A funded to expand managed storage cloud clusters and scale infrastructure reliability.",
         "required_skills": ["Linux", "AWS", "Storage", "Backup", "Troubleshooting"]
     }
@@ -139,16 +139,16 @@ class BackdoorStartupService:
     - Stealth startup signal discovery (Seed, Series A, Series B).
     - Founder, Co-Founder, CEO, and CTO intelligence (verified direct emails & LinkedIn).
     - Personalized founder cold outreach in candidate's authentic voice.
-    - Tailored 1-page ATS resume linking (unhashed filenames: Harsh_Singh_{Company}_Resume.pdf).
+    - Tailored 1-page ATS resume linking (unhashed filenames: Candidate_{Company}_Resume.pdf).
     - Authenticated SMTP dispatch directly to founders' personal inboxes.
     """
 
     def generate_founder_cold_email(
         self,
         signal: Dict[str, Any],
-        candidate_name: str = "Harsh Singh",
-        candidate_email: str = "HarshS9326@gmail.com",
-        candidate_phone: str = "+91 9326707697"
+        candidate_name: str = "Alex Sharma",
+        candidate_email: str = "alex.sharma@example.com",
+        candidate_phone: str = "+91 9876543210"
     ) -> Tuple[str, str]:
         """Crafts a compelling, high-converting cold email tailored specifically to the founder."""
         first_name = signal["founder_name"].split()[0]
@@ -164,7 +164,7 @@ class BackdoorStartupService:
             f"Dear {first_name},\n\n"
             f"I’ve been following {company}’s work in {domain.lower()} ({stage}). "
             f"Your focus on reliable, high-performance systems really resonated with my background.\n\n"
-            f"I am currently a Linux Administrator at IdeaStack Pvt Solution Ltd in Mumbai, where I maintain 800+ virtual machines "
+            f"I am currently a Linux Administrator at Acme Cloud Systems in Mumbai, where I maintain 800+ virtual machines "
             f"and manage 40+ backup servers across KVM-based Linux environments. I noticed your team is scaling its infrastructure, "
             f"and my hands-on background in Linux server diagnostics, KVM virtualization, AWS, Docker container workflows, and "
             f"automated shell scripting directly maps to the operational challenges your platform faces.\n\n"
@@ -174,8 +174,8 @@ class BackdoorStartupService:
             f"{candidate_name}\n"
             f"Linux Administrator | DevOps\n"
             f"{candidate_phone} | {candidate_email}\n"
-            f"LinkedIn: https://www.linkedin.com/in/harsh-singh-11947b2ab/ | GitHub: https://github.com/Harsh-singh-9326\n"
-            f"Portfolio: https://harshsingh9326.lovable.app/"
+            f"LinkedIn: https://www.linkedin.com/in/alex-sharma | GitHub: https://github.com/alex-sharma\n"
+            f"Portfolio: https://alexsharma.dev"
         )
         return subject, body
 
@@ -196,15 +196,15 @@ class BackdoorStartupService:
 
         for sig in STARTUP_FOUNDER_SIGNALS:
             clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', sig["company_name"]).strip('_')
-            resume_filename = f"Harsh_Singh_{clean_comp}_Resume.pdf"
+            resume_filename = f"Candidate_{clean_comp}_Resume.pdf"
             resume_path = os.path.join(settings.GENERATED_RESUMES_DIR, resume_filename)
 
             # Generate tailored 1-page ATS resume if missing
             if not os.path.exists(resume_path):
                 resume_data = {
-                    "full_name": "HARSH SINGH",
-                    "email": "HarshS9326@gmail.com",
-                    "phone": "+91 9326707697",
+                    "full_name": "ALEX SHARMA",
+                    "email": "alex.sharma@example.com",
+                    "phone": "+91 9876543210",
                     "location": "Mumbai, India",
                     "company": sig["company_name"],
                     "role": "Cloud & Linux Infrastructure Specialist",
@@ -317,7 +317,7 @@ class BackdoorStartupService:
             msg = (await db.execute(msg_stmt)).scalars().first()
 
             clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', r.company_name).strip('_')
-            resume_filename = f"Harsh_Singh_{clean_comp}_Resume.pdf"
+            resume_filename = f"Candidate_{clean_comp}_Resume.pdf"
             resume_path = os.path.join(settings.GENERATED_RESUMES_DIR, resume_filename)
 
             results.append({
@@ -332,10 +332,10 @@ class BackdoorStartupService:
                 "linkedin_url": r.linkedin_url,
                 "location": matched_sig["location"] if matched_sig else "India / Remote",
                 "fit_headline": matched_sig["fit_headline"] if matched_sig else "98% Fit • Linux & Cloud",
-                "fit_rationale": matched_sig["fit_rationale"] if matched_sig else "Direct match for Harsh Singh's 800+ VMs and Linux administration background.",
+                "fit_rationale": matched_sig["fit_rationale"] if matched_sig else "Direct match for the candidate's 800+ VMs and Linux administration background.",
                 "recent_signal": matched_sig["recent_signal"] if matched_sig else "Active startup scaling cloud engineering.",
                 "required_skills": matched_sig["required_skills"] if matched_sig else ["Linux", "AWS", "Docker"],
-                "subject": msg.subject if msg else f"Regarding {r.company_name} Infrastructure - Harsh Singh",
+                "subject": msg.subject if msg else f"Regarding {r.company_name} Infrastructure - Alex Sharma",
                 "body": msg.body if msg else "",
                 "resume_path": resume_path,
                 "has_resume": bool(os.path.exists(resume_path)),
@@ -360,14 +360,14 @@ class BackdoorStartupService:
 
         # Ensure tailored resume exists
         clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', recruiter.company_name).strip('_')
-        resume_filename = f"Harsh_Singh_{clean_comp}_Resume.pdf"
+        resume_filename = f"Candidate_{clean_comp}_Resume.pdf"
         resume_path = os.path.join(settings.GENERATED_RESUMES_DIR, resume_filename)
 
         if not os.path.exists(resume_path):
             resume_data = {
-                "full_name": "HARSH SINGH",
-                "email": "HarshS9326@gmail.com",
-                "phone": "+91 9326707697",
+                "full_name": "ALEX SHARMA",
+                "email": "alex.sharma@example.com",
+                "phone": "+91 9876543210",
                 "location": "Mumbai, India",
                 "company": recruiter.company_name,
                 "role": "Cloud & Linux Infrastructure Specialist",
@@ -410,7 +410,7 @@ class BackdoorStartupService:
 
         cred = json.loads(decrypt_credential(smtp_cfg.encrypted_credentials))
         from_email = cred["username"]
-        from_name = cred.get("from_name", "Harsh Singh")
+        from_name = cred.get("from_name", "Alex Sharma")
 
         # Live SMTP Dispatch with Resume Attached
         email_service.send_email(

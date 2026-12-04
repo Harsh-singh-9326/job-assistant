@@ -345,7 +345,7 @@ Responsibilities:
 
 Apply by emailing:
 ✉️ snehal.joshi@swiggy-infra.in
-Subject: Application for Associate SRE - Harsh Singh
+Subject: Application for Associate SRE - Alex Sharma
 
 #swiggy #sre #devops #kubernetes #aws #linux #hiring""",
         "extracted_job_title": "Associate Site Reliability Engineer",
@@ -491,7 +491,7 @@ Key Focus:
 
 Send CV to:
 ✉️ ritu.saxena@jio-careers.in
-Subject: Application for Associate DevOps / Linux Engineer - Harsh Singh
+Subject: Application for Associate DevOps / Linux Engineer - Alex Sharma
 
 #jio #mumbai #linux #devops #cloud #telecom #hiring""",
         "extracted_job_title": "Associate DevOps / Linux Engineer",
@@ -604,7 +604,7 @@ Key Responsibilities:
 
 Send your profile to:
 ✉️ shruti.bansal@paytm-careers.in
-Subject: Application - Associate Cloud & DevOps Engineer - Harsh Singh
+Subject: Application - Associate Cloud & DevOps Engineer - Alex Sharma
 
 #paytm #noida #cloud #devops #linux #aws #hiring""",
         "extracted_job_title": "Associate Cloud & DevOps Engineer",
@@ -627,11 +627,11 @@ class LinkedInLeadService:
         tech_list = post.required_skills or ["Linux", "AWS", "Docker", "KVM"]
         tech_str = ", ".join(tech_list[:4]) if isinstance(tech_list, list) else "Linux and Cloud infrastructure"
 
-        subject = f"Application for {post.extracted_job_title} - Harsh Singh - 1 Year Experience"
+        subject = f"Application for {post.extracted_job_title} - Alex Sharma - 1 Year Experience"
         if len(subject) > 70:
-            subject = f"{post.extracted_job_title} | Harsh Singh | Linux & Cloud"
+            subject = f"{post.extracted_job_title} | Alex Sharma | Linux & Cloud"
         if len(subject) > 70:
-            subject = f"Application: {post.extracted_job_title} - Harsh Singh"
+            subject = f"Application: {post.extracted_job_title} - Alex Sharma"
 
         subject = " ".join(subject.replace("\r", " ").replace("\n", " ").split()).strip()
 
@@ -641,16 +641,16 @@ class LinkedInLeadService:
         body = (
             f"{greeting}\n\n"
             f"I am writing to apply for the {post.extracted_job_title} role at {post.company_name}, as shared on LinkedIn.\n\n"
-            f"I have about 1 year of production experience as a Linux Administrator at IdeaStack Pvt Solution Ltd, Mumbai, "
+            f"I have about 1 year of production experience as a Linux Administrator at Acme Cloud Systems, Mumbai, "
             f"where I monitor and maintain 800+ virtual machines and manage 40+ backup servers on KVM-based Linux environments. "
             f"My practical work with {tech_str} directly matches the requirements in your announcement.\n\n"
             f"I have attached my tailored 1-page ATS resume for your review and welcome the opportunity to discuss how my skill set can support your team.\n\n"
             f"Best regards,\n"
-            f"Harsh Singh\n"
+            f"Alex Sharma\n"
             f"Linux Administrator | DevOps\n"
-            f"+91 9326707697 | HarshS9326@gmail.com\n"
-            f"LinkedIn: https://www.linkedin.com/in/harsh-singh-11947b2ab/ | GitHub: https://github.com/Harsh-singh-9326\n"
-            f"Portfolio: https://harshsingh9326.lovable.app/"
+            f"+91 9876543210 | alex.sharma@example.com\n"
+            f"LinkedIn: https://www.linkedin.com/in/alex-sharma | GitHub: https://github.com/alex-sharma\n"
+            f"Portfolio: https://alexsharma.dev"
         )
         return subject, body
 
@@ -705,12 +705,12 @@ class LinkedInLeadService:
                 # Ensure 1-page unhashed ATS resume exists on disk
                 clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', existing.company_name).strip('_')
                 clean_role = re.sub(r'[^a-zA-Z0-9]+', '_', existing.extracted_job_title).strip('_')
-                expected_resume = os.path.join(settings.GENERATED_RESUMES_DIR, f"Harsh_Singh_{clean_comp}_{clean_role}_Resume.pdf")
+                expected_resume = os.path.join(settings.GENERATED_RESUMES_DIR, f"Candidate_{clean_comp}_{clean_role}_Resume.pdf")
                 if not existing.tailored_resume_path or not os.path.exists(existing.tailored_resume_path):
                     resume_data = {
-                        "full_name": "HARSH SINGH",
-                        "email": "HarshS9326@gmail.com",
-                        "phone": "+91 9326707697",
+                        "full_name": "ALEX SHARMA",
+                        "email": "alex.sharma@example.com",
+                        "phone": "+91 9876543210",
                         "location": "Mumbai, India",
                         "company": existing.company_name,
                         "role": existing.extracted_job_title,
@@ -723,7 +723,7 @@ class LinkedInLeadService:
                 if existing.extracted_email and (not existing.generated_email_subject or not existing.generated_email_body):
                     subject, body = self.generate_recruiter_email(
                         existing,
-                        user or User(id="usr_default", email="HarshS9326@gmail.com", full_name="Harsh Singh"),
+                        user or User(id="usr_default", email="alex.sharma@example.com", full_name="Alex Sharma"),
                         profile
                     )
                     existing.generated_email_subject = subject
@@ -760,13 +760,13 @@ class LinkedInLeadService:
             if score >= 70.0:
                 clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', post.company_name).strip('_')
                 clean_role = re.sub(r'[^a-zA-Z0-9]+', '_', post.extracted_job_title).strip('_')
-                resume_filename = f"Harsh_Singh_{clean_comp}_{clean_role}_Resume.pdf"
+                resume_filename = f"Candidate_{clean_comp}_{clean_role}_Resume.pdf"
                 resume_path = os.path.join(settings.GENERATED_RESUMES_DIR, resume_filename)
 
                 resume_data = {
-                    "full_name": "HARSH SINGH",
-                    "email": "HarshS9326@gmail.com",
-                    "phone": "+91 9326707697",
+                    "full_name": "ALEX SHARMA",
+                    "email": "alex.sharma@example.com",
+                    "phone": "+91 9876543210",
                     "location": "Mumbai, India",
                     "company": post.company_name,
                     "role": post.extracted_job_title,
@@ -779,7 +779,7 @@ class LinkedInLeadService:
             if post.extracted_email:
                 subject, body = self.generate_recruiter_email(
                     post,
-                    user or User(id="usr_default", email="HarshS9326@gmail.com", full_name="Harsh Singh"),
+                    user or User(id="usr_default", email="alex.sharma@example.com", full_name="Alex Sharma"),
                     profile
                 )
                 post.generated_email_subject = subject
@@ -905,16 +905,16 @@ class LinkedInLeadService:
 
         clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', post.company_name).strip('_')
         clean_role = re.sub(r'[^a-zA-Z0-9]+', '_', post.extracted_job_title).strip('_')
-        proper_filename = f"Harsh_Singh_{clean_comp}_{clean_role}_Resume.pdf"
+        proper_filename = f"Candidate_{clean_comp}_{clean_role}_Resume.pdf"
 
         # Resume PDF attachment
         attachment_path = post.tailored_resume_path
         if not attachment_path or not os.path.exists(attachment_path):
             attachment_path = os.path.join(settings.GENERATED_RESUMES_DIR, proper_filename)
             resume_data = {
-                "full_name": "HARSH SINGH",
-                "email": "HarshS9326@gmail.com",
-                "phone": "+91 9326707697",
+                "full_name": "ALEX SHARMA",
+                "email": "alex.sharma@example.com",
+                "phone": "+91 9876543210",
                 "location": "Mumbai, India",
                 "company": post.company_name,
                 "role": post.extracted_job_title
@@ -954,11 +954,11 @@ class LinkedInLeadService:
             to_email=post.extracted_email,
             subject=final_subject,
             body_text=final_body,
-            from_name="Harsh Singh",
+            from_name="Alex Sharma",
             use_tls=cred.get("use_tls", True),
             use_ssl=cred.get("use_ssl", False),
             attachment_bytes=attachment_bytes,
-            attachment_filename=attachment_filename or "Harsh_Singh_Resume.pdf"
+            attachment_filename=attachment_filename or "Candidate_Resume.pdf"
         )
 
         post.status = "applied_via_email"

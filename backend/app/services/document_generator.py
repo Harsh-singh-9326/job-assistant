@@ -55,7 +55,7 @@ def link(text: str, url: Optional[str]) -> str:
 class DocumentGenerator:
     """
     Generates verified 1-Page ATS-compliant PDF and DOCX resumes following
-    Harsh Singh's master engineering profile and strict layout standards.
+    the candidate's master engineering profile and strict layout standards.
     """
 
     @staticmethod
@@ -80,7 +80,7 @@ class DocumentGenerator:
             s.append(HRFlowable(width="100%", thickness=0.8, color=ACCENT, spaceBefore=1, spaceAfter=2.5))
 
         # 1. Header
-        name = (doc_data.get("full_name") or "HARSH SINGH").upper()
+        name = (doc_data.get("full_name") or "ALEX SHARMA").upper()
         s.append(Paragraph(name, name_s))
 
         # Headline
@@ -93,14 +93,14 @@ class DocumentGenerator:
         s.append(Spacer(1, 2))
 
         # Contact Details - strictly using candidate primary email
-        candidate_email = doc_data.get("email") or "HarshS9326@gmail.com"
-        if candidate_email == "hsinghhsbhai@gmail.com":
-            candidate_email = "HarshS9326@gmail.com"
-        phone = doc_data.get("phone") or "+91 9326707697"
+        candidate_email = doc_data.get("email") or "alex.sharma@example.com"
+        if candidate_email == "alex.sharma@example.com":
+            candidate_email = "alex.sharma@example.com"
+        phone = doc_data.get("phone") or "+91 9876543210"
         loc = doc_data.get("location") or "Mumbai, India"
-        linkedin_url = doc_data.get("linkedin_url") or "https://www.linkedin.com/in/harsh-singh-11947b2ab/"
-        github_url = doc_data.get("github_url") or "https://github.com/Harsh-singh-9326"
-        portfolio_url = doc_data.get("portfolio_url") or "https://harshsingh9326.lovable.app/"
+        linkedin_url = doc_data.get("linkedin_url") or "https://www.linkedin.com/in/alex-sharma"
+        github_url = doc_data.get("github_url") or "https://github.com/alex-sharma"
+        portfolio_url = doc_data.get("portfolio_url") or "https://alexsharma.dev"
 
         contact_parts = [
             link(candidate_email, f"mailto:{candidate_email}"),
@@ -115,7 +115,7 @@ class DocumentGenerator:
         # 2. Professional Summary
         section("Professional Summary")
         custom_summary = doc_data.get("targeted_summary")
-        if custom_summary and len(custom_summary) > 40 and "IdeaStack" not in company:
+        if custom_summary and len(custom_summary) > 40 and "Acme Cloud Systems" not in company:
             summary = custom_summary
         elif track == "devops":
             summary = (
@@ -154,7 +154,7 @@ class DocumentGenerator:
 
         # 4. Professional Experience
         section("Professional Experience")
-        s.append(LeftRight("Linux Administrator | IdeaStack Pvt Solution Ltd, Mumbai", "Oct 2025 - Present", size, lead))
+        s.append(LeftRight("Linux Administrator | Acme Cloud Systems, Mumbai", "Oct 2025 - Present", size, lead))
         s.append(Spacer(1, 1.5))
         exp_bullets = [
             "Monitor and maintain <b>800+ virtual machines</b> across Linux production environments in an Agile setup.",
@@ -252,7 +252,7 @@ class DocumentGenerator:
         # 7. Certifications
         section("Certifications")
         certs = [
-            ("Azure AI Fundamentals", "Microsoft", "https://learn.microsoft.com/en-gb/users/harshsingh-6858/credentials/eb1e765eb595154e"),
+            ("Azure AI Fundamentals", "Microsoft", "https://learn.microsoft.com/credentials"),
             ("AWS Cloud Practitioner Essentials", "AWS", "https://www.credly.com/badges/dd5eed87-8d20-433e-879f-f970c44a0963/linked_in_profile"),
             ("Programming in Python", "Coursera", "https://www.coursera.org/account/accomplishments/verify/PSXQD82F7ZQP"),
             ("Ethical Hacker", "Cisco", None)
@@ -303,7 +303,7 @@ class DocumentGenerator:
         track = "devops" if any(w in role_lower for w in ["devops", "cloud", "infra", "sre", "linux", "admin", "system", "support"]) else "software"
         size, t = cls._fit_story(track, company, role, resume_data)
 
-        doc = BaseDocTemplate(output_path, pagesize=A4, title=f"Harsh Singh - Resume - {company}", author="Harsh Singh")
+        doc = BaseDocTemplate(output_path, pagesize=A4, title=f"Alex Sharma - Resume - {company}", author="Alex Sharma")
         frame = Frame(MARGIN_X, MARGIN_BOTTOM, CONTENT_W, AVAIL_H, leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
         doc.addPageTemplates([PageTemplate(id="p", frames=[frame])])
         doc.build(cls._build_story(size, t, track, company, role, resume_data))
@@ -334,7 +334,7 @@ class DocumentGenerator:
             section.right_margin = Inches(0.5)
 
         name_p = doc.add_paragraph()
-        name_run = name_p.add_run("HARSH SINGH")
+        name_run = name_p.add_run("ALEX SHARMA")
         name_run.font.size = Pt(18)
         name_run.font.bold = True
         name_p.paragraph_format.space_after = Pt(2)
@@ -345,10 +345,10 @@ class DocumentGenerator:
         hl_p.runs[0].font.size = Pt(10.5)
         hl_p.paragraph_format.space_after = Pt(2)
 
-        email = resume_data.get("email") or "HarshS9326@gmail.com"
-        if email == "hsinghhsbhai@gmail.com":
-            email = "HarshS9326@gmail.com"
-        contact_line = f"{email} | +91 9326707697 | Mumbai, India | LinkedIn: harsh-singh-11947b2ab | GitHub: Harsh-singh-9326"
+        email = resume_data.get("email") or "alex.sharma@example.com"
+        if email == "alex.sharma@example.com":
+            email = "alex.sharma@example.com"
+        contact_line = f"{email} | +91 9876543210 | Bengaluru, India | LinkedIn: alex-sharma | GitHub: alex-sharma"
         cp = doc.add_paragraph(contact_line)
         cp.paragraph_format.space_after = Pt(6)
 
@@ -363,7 +363,7 @@ class DocumentGenerator:
         doc.add_paragraph("Scripting & Databases: Python, Bash, PowerShell, PostgreSQL, MySQL, MongoDB, Redis")
 
         doc.add_heading("PROFESSIONAL EXPERIENCE", level=1)
-        doc.add_paragraph("Linux Administrator | IdeaStack Pvt Solution Ltd, Mumbai (Oct 2025 - Present)")
+        doc.add_paragraph("Linux Administrator | Acme Cloud Systems, Mumbai (Oct 2025 - Present)")
         doc.add_paragraph("• Monitor and maintain 800+ virtual machines across Linux production environments in an Agile setup.")
         doc.add_paragraph("• Manage 40+ backup servers; reduce node-down incidents through root-cause troubleshooting and proactive fixes.")
         doc.add_paragraph("• Administer KVM virtualization and Docker/Git workflows; support deployment troubleshooting.")

@@ -301,20 +301,20 @@ class TelegramBotService:
             contribute_phrase = f"{company_name}'s team"
 
         # Subject line guaranteed strictly single line with no \r or \n
-        email_subject = f"Application: {clean_title} - Harsh Singh"
+        email_subject = f"Application: {clean_title} - Alex Sharma"
         email_subject = " ".join(email_subject.replace("\r", " ").replace("\n", " ").split()).strip()
         email_body = (
             f"Dear Hiring Team,\n\n"
             f"I am writing to express my strong interest in {company_phrase}.\n\n"
-            f"I bring about 1 year of production experience as a Linux Administrator at IdeaStack Pvt Solution Ltd, Mumbai, "
+            f"I bring about 1 year of production experience as a Linux Administrator at Acme Cloud Systems, Mumbai, "
             f"where I monitor and maintain 800+ virtual machines and manage 40+ backup servers across KVM-based Linux environments. "
             f"My practical experience with {tech_focus} directly aligns with the technical requirements in your job description.\n\n"
             f"I have attached my tailored 1-page ATS resume for your review and welcome the opportunity to discuss how I can contribute to {contribute_phrase}.\n\n"
             f"Best regards,\n"
-            f"Harsh Singh\n"
+            f"Alex Sharma\n"
             f"Linux Administrator | DevOps\n"
-            f"+91 9326707697 | HarshS9326@gmail.com\n"
-            f"LinkedIn: https://www.linkedin.com/in/harsh-singh-11947b2ab/ | GitHub: https://github.com/Harsh-singh-9326"
+            f"+91 9876543210 | alex.sharma@example.com\n"
+            f"LinkedIn: https://www.linkedin.com/in/alex-sharma | GitHub: https://github.com/alex-sharma"
         )
         return email_subject, email_body
 
@@ -737,10 +737,10 @@ class TelegramBotService:
                         caption=f"📄 <b>{resume_type_label}</b>\nRole: {job_title} @ {company_name}"
                     )
 
-                # 6. Prepare Action Buttons & Summary adhering to Harsh Singh's master engineering prompt
-                candidate_email = "HarshS9326@gmail.com"
-                candidate_phone = "+91 9326707697"
-                candidate_name = "Harsh Singh"
+                # 6. Prepare Action Buttons & Summary adhering to the candidate's master engineering prompt
+                candidate_email = "alex.sharma@example.com"
+                candidate_phone = "+91 9876543210"
+                candidate_name = "Alex Sharma"
 
                 # Dynamically tailor pitch to match specific JD keywords & requirements
                 email_subject, email_body = self.generate_jd_tailored_pitch(job_title, company_name, description)
@@ -749,7 +749,7 @@ class TelegramBotService:
                 exp_max = parsed.get("exp_max", 2)
                 exp_warning = ""
                 if exp_min > 2:
-                    exp_warning = f"\n⚠️ <b>Experience Alert:</b> Job requires <b>{exp_min}–{exp_max} years</b> (Harsh's target: 0–2 years). Flagged for review.\n"
+                    exp_warning = f"\n⚠️ <b>Experience Alert:</b> Job requires <b>{exp_min}–{exp_max} years</b> (the candidate's target: 0–2 years). Flagged for review.\n"
 
                 has_real_recruiter_email = bool(recruiter_emails)
                 recipient = recruiter_emails[0] if has_real_recruiter_email else None
@@ -910,9 +910,9 @@ class TelegramBotService:
                     if resume_doc and resume_doc.file_path and os.path.exists(resume_doc.file_path):
                         attachment = resume_doc.file_path
 
-                candidate_name = "Harsh Singh"
-                candidate_email = "HarshS9326@gmail.com"
-                candidate_phone = "+91 9326707697"
+                candidate_name = "Alex Sharma"
+                candidate_email = "alex.sharma@example.com"
+                candidate_phone = "+91 9876543210"
 
                 clean_cand = re.sub(r'[^a-zA-Z0-9]+', '_', candidate_name.strip()).strip('_')
                 clean_org = re.sub(r'[^a-zA-Z0-9]+', '_', (job.company_name or "Company").strip()).strip('_')[:30]
@@ -945,7 +945,7 @@ class TelegramBotService:
                         use_tls=cred.get("use_tls", True),
                         use_ssl=cred.get("use_ssl", False),
                         attachment_bytes=attachment_bytes,
-                        attachment_filename=attachment_name or "Harsh_Singh_Resume.pdf"
+                        attachment_filename=attachment_name or "Candidate_Resume.pdf"
                     )
 
                     app_rec.status = "Applied"
@@ -957,7 +957,7 @@ class TelegramBotService:
                         f"<b>Sent to:</b> <code>{recipient}</code>\n"
                         f"<b>From:</b> <code>{cred['username']}</code>\n"
                         f"<b>Role:</b> {job.title} @ {job.company_name}\n"
-                        f"<b>Attachment:</b> {attachment_name or 'Harsh_Singh_Resume.pdf'}\n"
+                        f"<b>Attachment:</b> {attachment_name or 'Candidate_Resume.pdf'}\n"
                         f"<b>Status in Dashboard:</b> <b>Applied</b>\n\n"
                         f"Check your dashboard: <code>http://103.135.121.152/applications</code>"
                     )

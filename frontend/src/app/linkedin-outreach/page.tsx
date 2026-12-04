@@ -107,7 +107,7 @@ export default function LinkedInOutreachPage() {
       setDownloadingResume(post.id);
       const cleanComp = post.company_name?.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Company';
       const cleanRole = post.extracted_job_title?.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Role';
-      await api.downloadLinkedInResume(post.id, `Harsh_Singh_${cleanComp}_${cleanRole}_Resume.pdf`);
+      await api.downloadLinkedInResume(post.id, `Candidate_${cleanComp}_${cleanRole}_Resume.pdf`);
     } catch (err: any) {
       toast.error('Resume download failed', { description: err.message });
     } finally {
@@ -118,14 +118,14 @@ export default function LinkedInOutreachPage() {
   const openEmailModal = (post: any) => {
     setSelectedPostForEmail(post);
     setResumeChoice('tailored');
-    setCustomSubject(post.generated_email_subject || `Application for ${post.extracted_job_title} - Harsh Singh`);
+    setCustomSubject(post.generated_email_subject || `Application for ${post.extracted_job_title} - Alex Sharma`);
     setCustomBody(
       post.generated_email_body ||
       `Dear ${post.author_name?.split(' ')[0] || 'Hiring Team'},\n\n` +
       `I am writing to apply for the ${post.extracted_job_title} role at ${post.company_name}, as shared on LinkedIn.\n\n` +
       `With 1 year of production experience as a Linux Administrator managing 800+ VMs, KVM virtualization, and AWS cloud environments, I am confident in my ability to contribute to your engineering goals.\n\n` +
       `I have attached my tailored 1-page ATS resume for your review.\n\n` +
-      `Best regards,\nHarsh Singh\n+91 9326707697 | HarshS9326@gmail.com`
+      `Best regards,\nAlex Sharma\n+91 9876543210 | alex.sharma@example.com`
     );
     setDispatchSuccess(null);
   };
@@ -245,7 +245,7 @@ export default function LinkedInOutreachPage() {
         </div>
 
         <div className="text-xs text-slate-500 font-medium hidden sm:block">
-          Candidate Profile: <strong className="text-slate-800">Harsh Singh (0-2 Yrs Linux/Cloud)</strong>
+          Candidate Profile: <strong className="text-slate-800">Alex Sharma (0-2 Yrs Linux/Cloud)</strong>
         </div>
       </div>
 
@@ -784,7 +784,7 @@ export default function LinkedInOutreachPage() {
                       Tailored 1-Page ATS Resume Attached
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      Generated strictly with Harsh Singh&apos;s verified background (800+ VMs, Linux, KVM, AWS, Docker)
+                      Generated strictly with Alex Sharma&apos;s verified background (800+ VMs, Linux, KVM, AWS, Docker)
                     </div>
                   </div>
                 </div>

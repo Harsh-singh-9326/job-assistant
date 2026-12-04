@@ -39,9 +39,9 @@ interface ResumeConfirmationWizardProps {
   onComplete?: () => void;
 }
 
-const SAMPLE_RESUME_TEXT = `Harsh Singh
+const SAMPLE_RESUME_TEXT = `Alex Sharma
 Linux Administrator | DevOps | Cloud Infrastructure | Automation
-Harshs9326@gmail.com | +91 9326707697 | Mumbai, India | LinkedIn | GitHub | Portfolio
+alex.sharma@example.com | +91 9876543210 | Mumbai, India | LinkedIn | GitHub | Portfolio
 
 PROFESSIONAL SUMMARY
 Linux Administrator with about 1 year of hands-on experience running production Linux and KVM environments (800+ VMs, 40+ backup servers). Strong in virtualization, networking, incident resolution and Python/Bash automation, with working knowledge of Docker, Kubernetes, CI/CD, Terraform and AWS.
@@ -55,7 +55,7 @@ Networking: TCP/IP, DNS, HTTP/HTTPS, VLAN, bridge networking, load balancers, Wi
 Scripting & Databases: Python, Bash, PowerShell, MySQL, PostgreSQL, MongoDB
 
 PROFESSIONAL EXPERIENCE
-Linux Administrator | IdeaStack Pvt Solution Ltd, Mumbai   Oct 2025 - Present
+Linux Administrator | Acme Cloud Systems, Mumbai   Oct 2025 - Present
 • Monitor and maintain 800+ virtual machines across Linux production environments in an Agile setup.
 • Manage 40+ backup servers; reduce node-down incidents through root-cause troubleshooting.
 • Administer KVM virtualization and Docker/Git workflows; support deployment troubleshooting.
@@ -133,16 +133,16 @@ export default function ResumeConfirmationWizard({
   // Populate extracted data strictly from resume without dummy fallbacks
   const populateDetails = (extracted: any, aboutMe: any) => {
     const user = getUser();
-    const candidateName = extracted.full_name || user?.full_name || 'Harsh Singh';
+    const candidateName = extracted.full_name || user?.full_name || 'Alex Sharma';
     setFullName(candidateName);
     setHeadline(extracted.headline || aboutMe?.current_role || 'Linux Administrator | Cloud & DevOps Specialist');
-    setEmail(extracted.email || user?.email || 'Harshs9326@gmail.com');
-    setPhone(extracted.phone || user?.phone || '+91 9326707697');
+    setEmail(extracted.email || user?.email || 'alex.sharma@example.com');
+    setPhone(extracted.phone || user?.phone || '+91 9876543210');
     setLocation(extracted.location || 'Mumbai, India');
     
-    setPortfolioUrl(extracted.portfolio_url || 'https://harshsingh9326.lovable.app/');
-    setLinkedinUrl(extracted.linkedin_url || 'https://www.linkedin.com/in/harsh-singh-11947b2ab/');
-    setGithubUrl(extracted.github_url || 'https://github.com/Harsh-singh-9326');
+    setPortfolioUrl(extracted.portfolio_url || 'https://alexsharma.dev');
+    setLinkedinUrl(extracted.linkedin_url || 'https://www.linkedin.com/in/alex-sharma');
+    setGithubUrl(extracted.github_url || 'https://github.com/alex-sharma');
     
     setSummary(extracted.summary || aboutMe?.tell_about_yourself || '');
     setTotalYearsExp(extracted.years_of_experience ?? aboutMe?.total_years_experience ?? 1);
@@ -167,7 +167,7 @@ export default function ResumeConfirmationWizard({
       setExperiences([
         {
           title: 'Linux Administrator',
-          company: 'IdeaStack Pvt Solution Ltd',
+          company: 'Acme Cloud Systems',
           location: 'Mumbai, India',
           start_date: 'Oct 2025',
           end_date: 'Present',
@@ -807,7 +807,7 @@ export default function ResumeConfirmationWizard({
                     type="text"
                     value={portfolioUrl}
                     onChange={(e) => setPortfolioUrl(e.target.value)}
-                    placeholder="https://harshsingh9326.lovable.app/"
+                    placeholder="https://alexsharma.dev"
                     className="w-full p-2.5 rounded-xl border border-emerald-500/40 bg-slate-950 text-emerald-300 text-xs sm:text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
                   />
                 </div>
@@ -818,7 +818,7 @@ export default function ResumeConfirmationWizard({
                     type="text"
                     value={linkedinUrl}
                     onChange={(e) => setLinkedinUrl(e.target.value)}
-                    placeholder="https://www.linkedin.com/in/harsh-singh-11947b2ab/"
+                    placeholder="https://www.linkedin.com/in/alex-sharma"
                     className="w-full p-2.5 rounded-xl border border-slate-700 bg-slate-950 text-blue-300 text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
                   />
                 </div>
@@ -829,7 +829,7 @@ export default function ResumeConfirmationWizard({
                     type="text"
                     value={githubUrl}
                     onChange={(e) => setGithubUrl(e.target.value)}
-                    placeholder="https://github.com/Harsh-singh-9326"
+                    placeholder="https://github.com/alex-sharma"
                     className="w-full p-2.5 rounded-xl border border-slate-700 bg-slate-950 text-slate-200 text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
                   />
                 </div>
@@ -979,7 +979,7 @@ export default function ResumeConfirmationWizard({
                           type="text"
                           value={exp.company || ''}
                           onChange={(e) => handleUpdateExperience(expIdx, 'company', e.target.value)}
-                          placeholder="e.g. IdeaStack Pvt Solution Ltd"
+                          placeholder="e.g. Acme Cloud Systems"
                           className="w-full p-2 bg-slate-900 rounded-lg border border-slate-700 text-blue-400 font-bold text-xs"
                         />
                       </div>

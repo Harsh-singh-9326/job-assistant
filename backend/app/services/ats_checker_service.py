@@ -112,7 +112,7 @@ class ATSCheckerService:
         domain_score = min(100.0, 70.0 + (domain_matches * 6.0))
 
         # 6. Education & Certifications
-        edu_cert_score = 90.0  # Harsh Singh has M.Sc. CS, B.Sc. CS, and 4 industry certs
+        edu_cert_score = 90.0  # Alex Sharma has M.Sc. CS, B.Sc. CS, and 4 industry certs
 
         # Composite score
         raw_score = (skill_score * 0.40) + (exp_score * 0.30) + (domain_score * 0.20) + (edu_cert_score * 0.10)

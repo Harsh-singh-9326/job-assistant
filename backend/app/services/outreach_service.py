@@ -185,7 +185,7 @@ class OutreachService:
             )
             return subject, body[:295]
         elif channel == "follow_up":
-            candidate_email = "HarshS9326@gmail.com" if (user.email == "hsinghhsbhai@gmail.com" or "harsh" in (user.full_name or "").lower()) else user.email
+            candidate_email = user.email or "alex.sharma@example.com"
             subject = f"Following up on {job_title} Application - {user.full_name}"
             body = f"""Hello {recruiter.full_name},
 
@@ -196,13 +196,13 @@ I recently submitted my application for the {job_title} role at {recruiter.compa
 I would be grateful for any updates on the recruitment process, and I am available at your convenience for a brief discussion.
 
 Best regards,
-{user.full_name or 'Harsh Singh'}
-+91 9326707697
+{user.full_name or 'Alex Sharma'}
++91 9876543210
 {candidate_email}
 """
             return subject, body
         else:
-            candidate_email = "HarshS9326@gmail.com" if (user.email == "hsinghhsbhai@gmail.com" or "harsh" in (user.full_name or "").lower()) else user.email
+            candidate_email = user.email or "alex.sharma@example.com"
             subject = f"Regarding {job_title} Opportunity at {recruiter.company_name} - {user.full_name}"
             body = f"""Hello {recruiter.full_name},
 
@@ -213,8 +213,8 @@ I have hands-on experience administering Linux servers, configuring AWS cloud in
 I would appreciate it if you could consider my profile for relevant openings on your team. I have attached my resume for your reference.
 
 Thank you for your time,
-{user.full_name or 'Harsh Singh'}
-+91 9326707697
+{user.full_name or 'Alex Sharma'}
++91 9876543210
 {candidate_email}
 {profile.linkedin_url or ''}
 """

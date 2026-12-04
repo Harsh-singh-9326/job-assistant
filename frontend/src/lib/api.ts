@@ -448,7 +448,7 @@ export const api = {
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename || 'Harsh_Singh_Resume.pdf';
+    a.download = filename || 'Candidate_Resume.pdf';
     document.body.appendChild(a);
     a.click();
     window.URL.revokeObjectURL(url);
@@ -570,7 +570,7 @@ export const api = {
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename || `Harsh_Singh_Resume.pdf`;
+    a.download = filename || `Candidate_Resume.pdf`;
     document.body.appendChild(a);
     a.click();
     window.URL.revokeObjectURL(url);

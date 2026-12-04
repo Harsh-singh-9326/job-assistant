@@ -105,7 +105,7 @@ async def download_post_resume(
 
     clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', post.company_name).strip('_')
     clean_role = re.sub(r'[^a-zA-Z0-9]+', '_', post.extracted_job_title).strip('_')
-    proper_filename = f"Harsh_Singh_{clean_comp}_{clean_role}_Resume.pdf"
+    proper_filename = f"Candidate_{clean_comp}_{clean_role}_Resume.pdf"
 
     pdf_path = post.tailored_resume_path
     if not pdf_path or not os.path.exists(pdf_path):
@@ -113,9 +113,9 @@ async def download_post_resume(
         pdf_path = os.path.join(settings.GENERATED_RESUMES_DIR, proper_filename)
         os.makedirs(settings.GENERATED_RESUMES_DIR, exist_ok=True)
         resume_data = {
-            "full_name": "HARSH SINGH",
-            "email": "HarshS9326@gmail.com",
-            "phone": "+91 9326707697",
+            "full_name": "ALEX SHARMA",
+            "email": "alex.sharma@example.com",
+            "phone": "+91 9876543210",
             "location": "Mumbai, India",
             "company": post.company_name,
             "role": post.extracted_job_title,

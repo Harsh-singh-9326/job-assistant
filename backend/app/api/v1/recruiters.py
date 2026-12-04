@@ -126,14 +126,14 @@ async def download_founder_resume(
         raise HTTPException(status_code=404, detail="Founder not found")
     
     clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', recruiter.company_name).strip('_')
-    resume_path = os.path.join(settings.GENERATED_RESUMES_DIR, f"Harsh_Singh_{clean_comp}_Resume.pdf")
+    resume_path = os.path.join(settings.GENERATED_RESUMES_DIR, f"Candidate_{clean_comp}_Resume.pdf")
     if not os.path.exists(resume_path):
         raise HTTPException(status_code=404, detail="Tailored resume not generated yet")
 
     return FileResponse(
         resume_path,
         media_type="application/pdf",
-        filename=f"Harsh_Singh_{clean_comp}_Resume.pdf"
+        filename=f"Candidate_{clean_comp}_Resume.pdf"
     )
 
 @router.post("/find-for-job/{job_id}", response_model=List[RecruiterResponse])

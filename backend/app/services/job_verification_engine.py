@@ -326,7 +326,7 @@ class JobVerificationEngine:
     # Candidate Matching & 5-Factor Scoring (0–2 years profile)
     # -------------------------------------------------------------
     def evaluate_candidate_fit(self, job_title: str, job_desc: str, exp_min: float, exp_max: float, location: str) -> Dict[str, Any]:
-        """5-Factor scoring tailored to Harsh Singh (0–2 years Cloud / DevOps / Linux).
+        """5-Factor scoring tailored to Alex Sharma (0–2 years Cloud / DevOps / Linux).
         Weights:
         - Job title relevance: 25%
         - Technical skills match: 30%

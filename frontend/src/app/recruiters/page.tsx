@@ -110,7 +110,7 @@ export default function RecruitersPage() {
   const openFounderModal = (f: any) => {
     setSelectedFounder(f);
     setCustomSubject(
-      f.subject || `Regarding ${f.company_name} Infrastructure - Harsh Singh`
+      f.subject || `Regarding ${f.company_name} Infrastructure - Alex Sharma`
     );
     setCustomBody(f.body || '');
     setDispatchSuccess(null);
@@ -145,7 +145,7 @@ export default function RecruitersPage() {
     try {
       await api.downloadFounderResume(
         f.id,
-        `Harsh_Singh_${f.company_name.replace(/[^a-zA-Z0-9]+/g, '_')}_Resume.pdf`
+        `Candidate_${f.company_name.replace(/[^a-zA-Z0-9]+/g, '_')}_Resume.pdf`
       );
     } catch (e: any) {
       toast.error('Failed to preview resume', { description: e.message });
@@ -461,7 +461,7 @@ export default function RecruitersPage() {
                         Attached 1-Page ATS Resume
                       </div>
                       <code className="block truncate font-mono text-[11px] text-ink-muted">
-                        Harsh_Singh_
+                        Candidate_
                         {selectedFounder.company_name.replace(/[^a-zA-Z0-9]+/g, '_')}_Resume.pdf
                       </code>
                     </div>

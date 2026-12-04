@@ -64,7 +64,7 @@ export default function ResumePage() {
       const [pRes, uRes] = await Promise.all([api.getProfile(), api.getMe()]);
       setProfile(pRes);
       setUser(uRes);
-      setFullName(uRes?.full_name || pRes?.onboarding_data?.resume?.extracted_name || 'Harsh Singh');
+      setFullName(uRes?.full_name || pRes?.onboarding_data?.resume?.extracted_name || 'Alex Sharma');
       setHeadline(pRes.headline || '');
       setSummary(pRes.summary || '');
       setPhone(pRes.phone || '');
@@ -414,7 +414,7 @@ export default function ResumePage() {
               type="text"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder="e.g. Harsh Singh"
+              placeholder="e.g. Alex Sharma"
               className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-blue-500 font-semibold transition"
             />
           </div>
@@ -436,7 +436,7 @@ export default function ResumePage() {
               type="text"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="+91 9326707697"
+              placeholder="+91 9876543210"
               className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-blue-500 transition"
             />
           </div>
@@ -465,7 +465,7 @@ export default function ResumePage() {
               type="url"
               value={linkedinUrl}
               onChange={(e) => setLinkedinUrl(e.target.value)}
-              placeholder="https://www.linkedin.com/in/harsh-singh-11947b2ab/"
+              placeholder="https://www.linkedin.com/in/alex-sharma"
               className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-blue-500 font-mono transition"
             />
           </div>
@@ -483,7 +483,7 @@ export default function ResumePage() {
               type="url"
               value={githubUrl}
               onChange={(e) => setGithubUrl(e.target.value)}
-              placeholder="https://github.com/Harsh-singh-9326"
+              placeholder="https://github.com/alex-sharma"
               className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-blue-500 font-mono transition"
             />
           </div>
@@ -501,7 +501,7 @@ export default function ResumePage() {
               type="url"
               value={portfolioUrl}
               onChange={(e) => setPortfolioUrl(e.target.value)}
-              placeholder="https://harshsingh9326.lovable.app/"
+              placeholder="https://alexsharma.dev"
               className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-blue-500 font-mono transition"
             />
           </div>
@@ -699,7 +699,7 @@ export default function ResumePage() {
                     type="text"
                     value={exp.company || ''}
                     onChange={(e) => handleUpdateExperience(expIdx, 'company', e.target.value)}
-                    placeholder="e.g. IdeaStack Pvt Solution Ltd"
+                    placeholder="e.g. Acme Cloud Systems"
                     className="w-full p-2 bg-white rounded-lg border border-slate-200 font-semibold text-blue-600"
                   />
                 </div>

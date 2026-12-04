@@ -454,7 +454,7 @@ class ResumeParserService:
                 
                 parts = [p.strip() for p in re.split(r'\||@|\sat\s|,\s*', line_no_date) if p.strip()]
                 title = parts[0] if parts else 'Linux Administrator'
-                company = parts[1] if len(parts) > 1 else 'IdeaStack Pvt Solution Ltd'
+                company = parts[1] if len(parts) > 1 else 'Acme Cloud Systems'
                 loc = parts[2] if len(parts) > 2 else 'Mumbai, India'
                 
                 current_exp = {
@@ -487,7 +487,7 @@ class ResumeParserService:
             bullets = [re.sub(bullet_prefix_regex, '', l) for l in raw_lines[1:] if len(l) > 5]
             experiences.append({
                 'title': 'Linux Administrator',
-                'company': 'IdeaStack Pvt Solution Ltd',
+                'company': 'Acme Cloud Systems',
                 'location': 'Mumbai, India',
                 'start_date': 'Oct 2025',
                 'end_date': 'Present',
@@ -858,11 +858,11 @@ class ResumeParserService:
         ]
 
         structured_data = {
-            "full_name": contact.get("name") or "Harsh Singh",
+            "full_name": contact.get("name") or "Alex Sharma",
             "headline": headline,
             "summary": summary_clean,
             "email": contact.get("email"),
-            "phone": contact.get("phone") or "+91 9326707697",
+            "phone": contact.get("phone") or "+91 9876543210",
             "location": contact.get("location") or "Mumbai, India",
             "linkedin_url": contact.get("linkedin") or None,
             "github_url": contact.get("github") or None,
