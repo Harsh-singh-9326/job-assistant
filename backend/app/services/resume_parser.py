@@ -135,6 +135,9 @@ SECTION_PATTERNS = {
     ],
     "certifications": [
         r'\b(certifications?|licenses?|credentials?|certificates?)\b'
+    ],
+    "other": [
+        r'\b(additional\s+information|additional\s+details|personal\s+information|personal\s+details|languages|interests|hobbies|achievements?|awards?|honors?|volunteering|extracurricular(?:\s+activities)?|strengths|soft\s+skills|declaration|references?)\b'
     ]
 }
 
@@ -631,10 +634,15 @@ class ResumeParserService:
             'orchestrated', 'established', 'managed', 'cutting', 'tracking', 'diagnosing', 'hardened'
         }
 
-        def check_tech_stack_line(line_str: str) -> bool:
+        def check_tech_stack_line(line_str: str, is_bullet_line: bool = False) -> bool:
             c = line_str.strip()
             if re.match(r'^(?:tech(?:\s+stack)?|technologies|tools|built with|stack)\s*:\s*', c, re.I):
                 return True
+            if is_bullet_line:
+                return False
+            first_tok = c.split()[0].lower().rstrip(':,.;') if c.split() else ''
+            if first_tok in action_verbs or len(c.split()) > 10:
+                return False
             tokens = [p.strip() for p in re.split(r'[,|/•]', c) if p.strip()]
             if len(tokens) >= 2:
                 tech_count = sum(1 for p in tokens if any(token in p.lower().split() or p.lower() == token for token in known_tech_tokens))
@@ -655,7 +663,7 @@ class ResumeParserService:
             first_word = clean.split()[0].lower().rstrip(':,.;')
             ends_with_terminal = clean.endswith(('.', ';', '!'))
             is_action_verb = first_word in action_verbs
-            is_tech = check_tech_stack_line(clean)
+            is_tech = check_tech_stack_line(clean, is_bullet_line=is_bullet)
 
             # Check for pipe header e.g. "Project Name | Tech Stack"
             is_pipe_header = False
