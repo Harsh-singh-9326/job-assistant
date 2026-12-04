@@ -1,6 +1,8 @@
 import os
 import re
+import html
 import uuid
+import asyncio
 import tempfile
 try:
     import fcntl
@@ -125,21 +127,57 @@ class TelegramBotService:
         self._pending_otp_sessions: Dict[int, Dict[str, Any]] = {}
         self._career_drafts: Dict[str, Dict[str, Any]] = {}
 
+    @staticmethod
+    def _esc(val: Any) -> str:
+        return html.escape(str(val or ""), quote=False)
+
+    @staticmethod
+    def _strip_html(text: str) -> str:
+        clean = re.sub(r"</?(?:b|i|u|s|code|pre|strong|em|a)(?:\s+[^>]*)?>", "", text or "")
+        return html.unescape(clean)
+
+    def _spawn_background(self, coro, label: str = "tg_task"):
+        task = asyncio.create_task(coro)
+        def _on_done(t: asyncio.Task):
+            try:
+                exc = t.exception()
+                if exc:
+                    logger.error(f"Telegram background task '{label}' failed: {exc}", exc_info=exc)
+            except asyncio.CancelledError:
+                pass
+        task.add_done_callback(_on_done)
+        return task
+
     def send_message(self, chat_id: int, text: str, reply_markup: Optional[dict] = None) -> dict:
         if not TOKEN:
             return {}
         url = f"{TELEGRAM_API}/sendMessage"
-        payload = {
+        safe_text = (text or "")[:4090]
+        payload: Dict[str, Any] = {
             "chat_id": chat_id,
-            "text": text,
+            "text": safe_text,
             "parse_mode": "HTML",
             "disable_web_page_preview": True
         }
         if reply_markup:
             payload["reply_markup"] = reply_markup
         try:
-            with httpx.Client(timeout=10) as client:
+            with httpx.Client(timeout=12) as client:
                 res = client.post(url, json=payload)
+                if res.status_code != 200:
+                    logger.warning(f"Telegram sendMessage HTTP {res.status_code} (chat={chat_id}): {res.text[:240]}")
+                    if res.status_code == 400:
+                        fallback_payload = {
+                            "chat_id": chat_id,
+                            "text": self._strip_html(safe_text)[:4090],
+                            "disable_web_page_preview": True,
+                        }
+                        if reply_markup:
+                            fallback_payload["reply_markup"] = reply_markup
+                        res2 = client.post(url, json=fallback_payload)
+                        if res2.status_code != 200:
+                            logger.error(f"Telegram plain fallback HTTP {res2.status_code}: {res2.text[:240]}")
+                        return res2.json()
                 return res.json()
         except Exception as e:
             logger.error(f"Error sending Telegram message: {e}")
@@ -164,11 +202,18 @@ class TelegramBotService:
         url = f"{TELEGRAM_API}/sendPhoto"
         try:
             with open(file_path, "rb") as f:
-                files = {"photo": (os.path.basename(file_path), f, "image/png")}
-                data = {"chat_id": chat_id, "caption": caption[:1000], "parse_mode": "HTML"}
-                with httpx.Client(timeout=25) as client:
-                    res = client.post(url, data=data, files=files)
-                    return res.json()
+                raw_bytes = f.read()
+            files = {"photo": (os.path.basename(file_path), raw_bytes, "image/png")}
+            data = {"chat_id": chat_id, "caption": (caption or "")[:1000], "parse_mode": "HTML"}
+            with httpx.Client(timeout=25) as client:
+                res = client.post(url, data=data, files=files)
+                if res.status_code != 200:
+                    logger.warning(f"Telegram sendPhoto HTTP {res.status_code}: {res.text[:240]}")
+                    if res.status_code == 400:
+                        files2 = {"photo": (os.path.basename(file_path), raw_bytes, "image/png")}
+                        res2 = client.post(url, data={"chat_id": chat_id, "caption": self._strip_html(caption)[:1000]}, files=files2)
+                        return res2.json()
+                return res.json()
         except Exception as e:
             logger.error(f"Error sending Telegram photo: {e}")
             return {}
@@ -185,11 +230,18 @@ class TelegramBotService:
         )
         try:
             with open(file_path, "rb") as f:
-                files = {"document": (os.path.basename(file_path), f, mime)}
-                data = {"chat_id": chat_id, "caption": caption[:1000], "parse_mode": "HTML"}
-                with httpx.Client(timeout=25) as client:
-                    res = client.post(url, data=data, files=files)
-                    return res.json()
+                raw_bytes = f.read()
+            files = {"document": (os.path.basename(file_path), raw_bytes, mime)}
+            data = {"chat_id": chat_id, "caption": (caption or "")[:1000], "parse_mode": "HTML"}
+            with httpx.Client(timeout=25) as client:
+                res = client.post(url, data=data, files=files)
+                if res.status_code != 200:
+                    logger.warning(f"Telegram sendDocument HTTP {res.status_code}: {res.text[:240]}")
+                    if res.status_code == 400:
+                        files2 = {"document": (os.path.basename(file_path), raw_bytes, mime)}
+                        res2 = client.post(url, data={"chat_id": chat_id, "caption": self._strip_html(caption)[:1000]}, files=files2)
+                        return res2.json()
+                return res.json()
         except Exception as e:
             logger.error(f"Error sending Telegram document: {e}")
             return {}
@@ -716,30 +768,30 @@ class TelegramBotService:
 
         preview_lines = []
         for idx, f in enumerate(fields[:12], 1):
-            val_str = str(f.get("value") or "").replace("\n", " ")[:45]
-            preview_lines.append(f"{idx}. <b>{f.get('label', '')[:38]}</b>: <code>{val_str or '(blank)'}</code>")
+            lbl_s = self._esc((f.get("label") or "")[:38])
+            val_str = self._esc(str(f.get("value") or "").replace("\n", " ")[:45])
+            preview_lines.append(f"{idx}. <b>{lbl_s}</b>: <code>{val_str or '(blank)'}</code>")
         if len(fields) > 12:
             preview_lines.append(f"<i>...and {len(fields) - 12} more controls ready to fill</i>")
 
-        inline_keyboard = {
-            "inline_keyboard": [
-                [
-                    {"text": "🧪 Dry Run + Audit DOCX", "callback_data": f"career_dry:{draft_id}"},
-                    {"text": "🚀 Fill All & Submit Live", "callback_data": f"career_submit:{draft_id}"},
-                ],
-                [
-                    {"text": "🌐 Open Career Page", "url": res.get("url") or career_url},
-                ],
+        open_url = str(res.get("url") or career_url or "").strip()
+        kb_rows = [
+            [
+                {"text": "🧪 Dry Run + Audit DOCX", "callback_data": f"career_dry:{draft_id}"},
+                {"text": "🚀 Fill All & Submit Live", "callback_data": f"career_submit:{draft_id}"},
             ]
-        }
+        ]
+        if open_url.startswith(("http://", "https://")):
+            kb_rows.append([{"text": "🌐 Open Career Page", "url": open_url}])
+        inline_keyboard = {"inline_keyboard": kb_rows}
 
         msg_body = (
             f"✅ <b>Career Application Form Ready!</b>\n"
-            f"<b>Company:</b> {res.get('company_name')}\n"
-            f"<b>Role:</b> {res.get('job_title')}\n"
-            f"<b>Portal:</b> {res.get('portal_type')} (<code>{res.get('domain')}</code>)\n"
+            f"<b>Company:</b> {self._esc(res.get('company_name'))}\n"
+            f"<b>Role:</b> {self._esc(res.get('job_title'))}\n"
+            f"<b>Portal:</b> {self._esc(res.get('portal_type'))} (<code>{self._esc(res.get('domain'))}</code>)\n"
             f"<b>ATS Score:</b> <b>{ats_score}%</b> → "
-            f"{'AI-Tailored ATS Resume (<85%)' if ats_check.get('needs_tailoring') else 'Original Master Resume (≥85%)'}\n"
+            f"{'AI-Tailored ATS Resume (&lt;85%)' if ats_check.get('needs_tailoring') else 'Original Master Resume (≥85%)'}\n"
             f"<b>Controls Found:</b> {len(fields)} form boxes + Tailored Cover Letter\n\n"
             f"📋 <b>Pre-Filled Preview:</b>\n" + "\n".join(preview_lines) + "\n\n"
             f"<i>Tap <b>Dry Run + Audit DOCX</b> to test-fill &amp; inspect the Word report, or <b>Fill All &amp; Submit Live</b> to submit on the website.</i>"
@@ -756,7 +808,7 @@ class TelegramBotService:
                 self.send_photo(
                     chat_id,
                     cap_path,
-                    caption=f"🧩 Visual CAPTCHA on {res.get('company_name') or 'Career Portal'}",
+                    caption=f"🧩 Visual CAPTCHA on {self._esc(res.get('company_name') or 'Career Portal')}",
                 )
             self._pending_otp_sessions[chat_id] = {
                 "challenge_type": "captcha",
@@ -768,8 +820,8 @@ class TelegramBotService:
             }
             self.send_message(
                 chat_id,
-                f"🧩 <b>CAPTCHA Verification Needed ({res.get('company_name')})</b>\n\n"
-                f"{res.get('message')}\n\n"
+                f"🧩 <b>CAPTCHA Verification Needed ({self._esc(res.get('company_name'))})</b>\n\n"
+                f"{self._esc(res.get('message'))}\n\n"
                 f"👉 <b>Reply with the exact CAPTCHA characters</b> above within 3 minutes (e.g. <code>a7X9k</code> or <code>/captcha a7X9k</code>) to enter them live &amp; finish submitting!\n"
                 f"<i>(Type <code>/cancel</code> to abort.)</i>"
             )
@@ -791,7 +843,7 @@ class TelegramBotService:
             self.send_message(
                 chat_id,
                 f"🔐 <b>Email OTP Verification Required</b>\n\n"
-                f"{res.get('message')}\n\n"
+                f"{self._esc(res.get('message'))}\n\n"
                 f"👉 Reply with your 4–8 digit OTP code here within 3 minutes to complete submission."
             )
             return
@@ -803,7 +855,7 @@ class TelegramBotService:
                 self.send_photo(
                     chat_id,
                     shot_path,
-                    caption=f"📸 Verification Screenshot ({res.get('pipeline_stage')})",
+                    caption=f"📸 Verification Screenshot ({self._esc(res.get('pipeline_stage'))})",
                 )
 
         audit_name = res.get("audit_doc_filename")
@@ -813,7 +865,7 @@ class TelegramBotService:
                 self.send_document(
                     chat_id,
                     audit_path,
-                    caption="📑 Fill Audit Report (.docx) — Every option, cover letter & screenshot",
+                    caption="📑 Fill Audit Report (.docx) — Every option, cover letter &amp; screenshot",
                 )
 
         field_results = res.get("field_results") or []
@@ -824,12 +876,12 @@ class TelegramBotService:
         self.send_message(
             chat_id,
             f"{'✅ <b>Application Submitted Live!</b>' if res.get('status') == 'applied' else '📋 <b>Career Form Execution Complete</b>'}\n\n"
-            f"<b>Company:</b> {res.get('company_name')}\n"
-            f"<b>Role:</b> {res.get('job_title')}\n"
-            f"<b>Pipeline Stage:</b> {res.get('pipeline_stage')}\n"
-            f"<b>Resume Attached:</b> {res.get('resume_used')}\n"
+            f"<b>Company:</b> {self._esc(res.get('company_name'))}\n"
+            f"<b>Role:</b> {self._esc(res.get('job_title'))}\n"
+            f"<b>Pipeline Stage:</b> {self._esc(res.get('pipeline_stage'))}\n"
+            f"<b>Resume Attached:</b> {self._esc(res.get('resume_used'))}\n"
             f"<b>Fields Populated:</b> {ok_count} / {len(field_results)}\n\n"
-            f"{res.get('message')}\n\n"
+            f"{self._esc(res.get('message'))}\n\n"
             f"👉 Review the attached <b>.docx Audit Report</b> and verification screenshot above!"
         )
 
@@ -1159,19 +1211,19 @@ class TelegramBotService:
 
                 inline_keyboard = {"inline_keyboard": action_buttons}
 
-                summary_msg = f"""🎯 <b>Job Evaluated & Saved to Dashboard!</b>
-<b>Company:</b> {company_name}
-<b>Role:</b> {job_title}
-<b>ATS Score:</b> <b>{ats_score}%</b> { '⚠️ (<85% AI-Tailored)' if needs_tailoring else '✅ (>=85% Strong Match)' }
-<b>Resume:</b> {resume_type_label}
+                summary_msg = f"""🎯 <b>Job Evaluated &amp; Saved to Dashboard!</b>
+<b>Company:</b> {self._esc(company_name)}
+<b>Role:</b> {self._esc(job_title)}
+<b>ATS Score:</b> <b>{ats_score}%</b> { '⚠️ (&lt;85% AI-Tailored)' if needs_tailoring else '✅ (&gt;=85% Strong Match)' }
+<b>Resume:</b> {self._esc(resume_type_label)}
 <b>Status in Dashboard:</b> <b>⏳ Ready for Approval (Not Yet Dispatched)</b>
 <b>Recruiter Contact:</b> {contact_label}
 <b>Career Portal:</b> <a href="{verified_career_url}">Verify Source Listing</a>
 {exp_warning}
 {mail_link_section}✉️ <b>JD-Tailored Outreach Pitch:</b>
-<code>Subject: {email_subject}
+<code>Subject: {self._esc(email_subject)}
 
-{email_body}</code>
+{self._esc(email_body)}</code>
 
 {footer_hint}"""
 
@@ -1386,13 +1438,14 @@ class TelegramBotService:
                             offset = u["update_id"] + 1
 
                             if "callback_query" in u:
-                                await self.handle_callback_query(u["callback_query"])
+                                self._spawn_background(self.handle_callback_query(u["callback_query"]), "callback")
                                 continue
 
                             if "message" in u:
                                 msg = u["message"]
                                 chat_id = msg["chat"]["id"]
                                 text = (msg.get("text") or msg.get("caption") or "").strip()
+                                logger.info(f"Telegram incoming update chat={chat_id}: {text[:80]!r}")
 
                                 # Handle photo or screenshot of job post
                                 if "photo" in msg and msg["photo"]:
@@ -1592,8 +1645,8 @@ class TelegramBotService:
                                     )
                                     continue
 
-                                # 6. Legitimate Job Posting / Link: Proceed to process!
-                                await self.process_user_job_message(user, chat_id, text)
+                                # 6. Legitimate Job Posting / Link: Run in background so poller stays non-blocking!
+                                self._spawn_background(self.process_user_job_message(user, chat_id, text), f"job_msg_{chat_id}")
 
                     elif resp.status_code == 409:
                         logger.warning("Telegram 409 Conflict: another poller detected. Backing off 5s...")
