@@ -22,7 +22,8 @@ import {
   FolderGit2,
   Code2,
   User,
-  ListPlus
+  ListPlus,
+  ShieldCheck
 } from 'lucide-react';
 import { api } from '@/lib/api';
 
@@ -52,6 +53,40 @@ export default function ResumePage() {
   const [projects, setProjects] = useState<any[]>([]);
   const [targetRoles, setTargetRoles] = useState<string[]>([]);
 
+  // Universal Career Page Answers (Joining, Compensation, Work Auth, Military/Legal, EEO)
+  const [jobSiteAnswers, setJobSiteAnswers] = useState<Record<string, any>>({
+    notice_period: 'Immediate',
+    notice_period_days: '0',
+    current_salary: 500000,
+    expected_salary: 630000,
+    salary_currency: 'INR',
+    nationality: 'India',
+    country: 'India',
+    legally_authorized_to_work: 'Yes',
+    requires_visa_sponsorship: 'No',
+    willing_to_relocate: 'Yes',
+    open_to_five_days_onsite: 'Yes',
+    willing_for_shifts_oncall: 'Yes',
+    comfortable_fast_paced: 'Yes',
+    military_veteran: 'No',
+    government_employed: 'No',
+    security_clearance: 'No',
+    non_compete_or_convictions: 'No',
+    background_check_consent: 'Yes',
+    over_18: 'Yes',
+    previously_worked_at_company: 'No',
+    relatives_at_company: 'No',
+    gender: 'Decline to self-identify',
+    ethnicity: 'Decline to self-identify',
+    disability_status: 'Decline to self-identify',
+    lgbtq_status: 'Decline to self-identify',
+    how_did_you_hear: 'Company Career Website',
+  });
+
+  const updateJobAnswer = (key: string, val: any) => {
+    setJobSiteAnswers((prev) => ({ ...prev, [key]: val }));
+  };
+
   // Add inputs
   const [newSkillName, setNewSkillName] = useState('');
   const [newSkillCat, setNewSkillCat] = useState('Programming & Languages');
@@ -78,6 +113,9 @@ export default function ResumePage() {
       setCertifications(pRes.certifications || []);
       setProjects(pRes.projects || []);
       setTargetRoles(pRes.target_roles || []);
+      if (pRes?.onboarding_data?.job_site_answers) {
+        setJobSiteAnswers((prev) => ({ ...prev, ...pRes.onboarding_data.job_site_answers }));
+      }
     } catch (e: any) {
       console.error('Failed to load profile:', e);
     } finally {
@@ -124,7 +162,13 @@ export default function ResumePage() {
         experiences,
         educations,
         certifications,
-        projects
+        projects,
+        job_site_answers: {
+          ...jobSiteAnswers,
+          notice_period_days: String(jobSiteAnswers.notice_period_days ?? '0'),
+          current_salary: Number(jobSiteAnswers.current_salary || 500000),
+          expected_salary: Number(jobSiteAnswers.expected_salary || 630000),
+        },
       });
       setStatusMessage('All changes saved successfully!');
       toast.success('Profile & resume saved');
@@ -1080,6 +1124,349 @@ export default function ResumePage() {
               </div>
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* SECTION 7: UNIVERSAL CAREER PAGE ANSWERS (AUTO-FILLED ON ALL PORTALS) */}
+      <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-sm space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              7. Career Page Application Defaults (Joining, Auth, Military &amp; EEO)
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Used automatically whenever JobOrbit fills Greenhouse, Lever, Workday, Keka, Ashby, or custom company career forms.
+            </p>
+          </div>
+          <span className="text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200">
+            Synced with Telegram &amp; Web Auto-Apply
+          </span>
+        </div>
+
+        {/* Joining & Compensation */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 text-xs">
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Available to Join</label>
+            <select
+              value={jobSiteAnswers.notice_period || 'Immediate'}
+              onChange={(e) => {
+                const v = e.target.value;
+                updateJobAnswer('notice_period', v);
+                if (v === 'Immediate') updateJobAnswer('notice_period_days', '0');
+                else if (v.includes('15')) updateJobAnswer('notice_period_days', '15');
+                else if (v.includes('30')) updateJobAnswer('notice_period_days', '30');
+                else if (v.includes('60')) updateJobAnswer('notice_period_days', '60');
+                else if (v.includes('90')) updateJobAnswer('notice_period_days', '90');
+              }}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold"
+            >
+              <option value="Immediate">Immediate / 0 Days</option>
+              <option value="15 Days">15 Days</option>
+              <option value="30 Days">30 Days</option>
+              <option value="60 Days">60 Days</option>
+              <option value="90 Days">90 Days</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Join Notice (Days)</label>
+            <input
+              type="number"
+              min="0"
+              value={jobSiteAnswers.notice_period_days ?? '0'}
+              onChange={(e) => updateJobAnswer('notice_period_days', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Currency</label>
+            <select
+              value={jobSiteAnswers.salary_currency || 'INR'}
+              onChange={(e) => updateJobAnswer('salary_currency', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold"
+            >
+              <option value="INR">INR (₹)</option>
+              <option value="USD">USD ($)</option>
+              <option value="EUR">EUR (€)</option>
+              <option value="GBP">GBP (£)</option>
+              <option value="AED">AED</option>
+              <option value="SGD">SGD</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Current Salary (Annual)</label>
+            <input
+              type="number"
+              value={jobSiteAnswers.current_salary ?? 500000}
+              onChange={(e) => updateJobAnswer('current_salary', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Expected Salary (Annual)</label>
+            <input
+              type="number"
+              value={jobSiteAnswers.expected_salary ?? 630000}
+              onChange={(e) => updateJobAnswer('expected_salary', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono"
+            />
+          </div>
+        </div>
+
+        {/* Nationality, Authorization & Work Preferences */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs pt-2 border-t border-slate-100">
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Nationality / Citizenship</label>
+            <input
+              type="text"
+              value={jobSiteAnswers.nationality || 'India'}
+              onChange={(e) => updateJobAnswer('nationality', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            />
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Country of Residence</label>
+            <input
+              type="text"
+              value={jobSiteAnswers.country || 'India'}
+              onChange={(e) => updateJobAnswer('country', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            />
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Legally Authorized to Work?</label>
+            <select
+              value={jobSiteAnswers.legally_authorized_to_work || 'Yes'}
+              onChange={(e) => updateJobAnswer('legally_authorized_to_work', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="Yes">Yes</option>
+              <option value="No">No</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Require Visa Sponsorship?</label>
+            <select
+              value={jobSiteAnswers.requires_visa_sponsorship || 'No'}
+              onChange={(e) => updateJobAnswer('requires_visa_sponsorship', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="No">No</option>
+              <option value="Yes">Yes</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Willing to Relocate?</label>
+            <select
+              value={jobSiteAnswers.willing_to_relocate || 'Yes'}
+              onChange={(e) => updateJobAnswer('willing_to_relocate', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="Yes">Yes</option>
+              <option value="No">No</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Open to 5 Days On-Site?</label>
+            <select
+              value={jobSiteAnswers.open_to_five_days_onsite || 'Yes'}
+              onChange={(e) => updateJobAnswer('open_to_five_days_onsite', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="Yes">Yes</option>
+              <option value="No">No</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Shifts / On-Call Support?</label>
+            <select
+              value={jobSiteAnswers.willing_for_shifts_oncall || 'Yes'}
+              onChange={(e) => updateJobAnswer('willing_for_shifts_oncall', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="Yes">Yes</option>
+              <option value="No">No</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">How Did You Hear About Us?</label>
+            <input
+              type="text"
+              value={jobSiteAnswers.how_did_you_hear || 'Company Career Website'}
+              onChange={(e) => updateJobAnswer('how_did_you_hear', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            />
+          </div>
+        </div>
+
+        {/* Statutory, Military & Background Declarations */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs pt-2 border-t border-slate-100">
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Served in Military / Veteran?</label>
+            <select
+              value={jobSiteAnswers.military_veteran || 'No'}
+              onChange={(e) => updateJobAnswer('military_veteran', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="No">No</option>
+              <option value="Yes">Yes</option>
+              <option value="Decline to self-identify">Decline to self-identify</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Current/Former Govt Employee?</label>
+            <select
+              value={jobSiteAnswers.government_employed || 'No'}
+              onChange={(e) => updateJobAnswer('government_employed', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="No">No</option>
+              <option value="Yes">Yes</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Active Security Clearance?</label>
+            <select
+              value={jobSiteAnswers.security_clearance || 'No'}
+              onChange={(e) => updateJobAnswer('security_clearance', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="No">No</option>
+              <option value="Yes">Yes</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Non-Compete / Convictions?</label>
+            <select
+              value={jobSiteAnswers.non_compete_or_convictions || 'No'}
+              onChange={(e) => updateJobAnswer('non_compete_or_convictions', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="No">No</option>
+              <option value="Yes">Yes</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Background Check Consent?</label>
+            <select
+              value={jobSiteAnswers.background_check_consent || 'Yes'}
+              onChange={(e) => updateJobAnswer('background_check_consent', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="Yes">Yes</option>
+              <option value="No">No</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">At Least 18 Years Old?</label>
+            <select
+              value={jobSiteAnswers.over_18 || 'Yes'}
+              onChange={(e) => updateJobAnswer('over_18', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="Yes">Yes</option>
+              <option value="No">No</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Previously Worked Here?</label>
+            <select
+              value={jobSiteAnswers.previously_worked_at_company || 'No'}
+              onChange={(e) => updateJobAnswer('previously_worked_at_company', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="No">No</option>
+              <option value="Yes">Yes</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Relatives / Friends Working Here?</label>
+            <select
+              value={jobSiteAnswers.relatives_at_company || 'No'}
+              onChange={(e) => updateJobAnswer('relatives_at_company', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="No">No</option>
+              <option value="Yes">Yes</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Voluntary EEO Self-Identification */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs pt-2 border-t border-slate-100">
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Gender (Voluntary EEO)</label>
+            <select
+              value={jobSiteAnswers.gender || 'Decline to self-identify'}
+              onChange={(e) => updateJobAnswer('gender', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="Decline to self-identify">Decline to self-identify</option>
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+              <option value="Non-binary">Non-binary</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Ethnicity / Race (EEO)</label>
+            <select
+              value={jobSiteAnswers.ethnicity || 'Decline to self-identify'}
+              onChange={(e) => updateJobAnswer('ethnicity', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="Decline to self-identify">Decline to self-identify</option>
+              <option value="Asian">Asian</option>
+              <option value="Hispanic or Latino">Hispanic or Latino</option>
+              <option value="White">White</option>
+              <option value="Black or African American">Black or African American</option>
+              <option value="Two or More Races">Two or More Races</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Disability Status (EEO)</label>
+            <select
+              value={jobSiteAnswers.disability_status || 'Decline to self-identify'}
+              onChange={(e) => updateJobAnswer('disability_status', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="Decline to self-identify">Decline to self-identify</option>
+              <option value="No, I do not have a disability">No, I do not have a disability</option>
+              <option value="Yes, I have a disability">Yes, I have a disability</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">LGBTQ+ Disclosure (EEO)</label>
+            <select
+              value={jobSiteAnswers.lgbtq_status || 'Decline to self-identify'}
+              onChange={(e) => updateJobAnswer('lgbtq_status', e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+            >
+              <option value="Decline to self-identify">Decline to self-identify</option>
+              <option value="No">No</option>
+              <option value="Yes">Yes</option>
+            </select>
+          </div>
         </div>
       </div>
 

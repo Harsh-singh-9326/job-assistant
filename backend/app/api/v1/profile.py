@@ -36,6 +36,55 @@ from app.services.profile_analysis_service import profile_analysis_service
 
 router = APIRouter(prefix="/profile", tags=["Profile Intelligence"])
 
+DEFAULT_JOB_SITE_ANSWERS: Dict[str, Any] = {
+    "notice_period": "Immediate",
+    "notice_period_days": "0",
+    "current_salary": 500000,
+    "expected_salary": 630000,
+    "salary_currency": "INR",
+    "nationality": "India",
+    "country": "India",
+    "legally_authorized_to_work": "Yes",
+    "requires_visa_sponsorship": "No",
+    "willing_to_relocate": "Yes",
+    "open_to_five_days_onsite": "Yes",
+    "willing_for_shifts_oncall": "Yes",
+    "comfortable_fast_paced": "Yes",
+    "military_veteran": "No",
+    "government_employed": "No",
+    "security_clearance": "No",
+    "non_compete_or_convictions": "No",
+    "background_check_consent": "Yes",
+    "over_18": "Yes",
+    "previously_worked_at_company": "No",
+    "relatives_at_company": "No",
+    "gender": "Decline to self-identify",
+    "ethnicity": "Decline to self-identify",
+    "disability_status": "Decline to self-identify",
+    "lgbtq_status": "Decline to self-identify",
+    "how_did_you_hear": "Company Career Website",
+}
+
+
+def _merge_default_job_answers(profile: UserProfile) -> None:
+    onboarding_data = dict(profile.onboarding_data or {})
+    sal_pref = profile.salary_preferences or {}
+    curr_sal = int(onboarding_data.get("current_salary") or sal_pref.get("min_salary") or 500000)
+    exp_sal = int(profile.target_salary_min or round(curr_sal * 1.26 / 10000) * 10000)
+    if exp_sal <= curr_sal:
+        exp_sal = int(round(curr_sal * 1.26 / 10000) * 10000)
+    merged = {
+        **DEFAULT_JOB_SITE_ANSWERS,
+        "current_salary": curr_sal,
+        "expected_salary": exp_sal,
+        "salary_currency": str(sal_pref.get("currency") or "INR"),
+        **(onboarding_data.get("job_site_answers") or {}),
+    }
+    if onboarding_data.get("job_site_answers") != merged:
+        onboarding_data["job_site_answers"] = merged
+        profile.onboarding_data = onboarding_data
+        flag_modified(profile, "onboarding_data")
+
 @router.get("/me", response_model=UserProfileResponse)
 async def get_my_profile(
     current_user: User = Depends(get_current_user),
@@ -73,6 +122,7 @@ async def get_my_profile(
         result = await db.execute(query)
         profile = result.scalars().first()
         
+    _merge_default_job_answers(profile)
     setattr(profile, "full_name", current_user.full_name)
     setattr(profile, "email", current_user.email)
     return profile
@@ -511,11 +561,45 @@ async def update_profile(
                     credential_id=cert.get("credential_id") or "",
                     credential_url=cert.get("credential_url") or cert.get("verification_url") or cert.get("url") or ""
                 ))
-        
+
+    if update_data.job_site_answers is not None:
+        onboarding_data = dict(profile.onboarding_data or {})
+        existing_jsa = dict(onboarding_data.get("job_site_answers") or {})
+        existing_jsa.update(update_data.job_site_answers)
+        onboarding_data["job_site_answers"] = existing_jsa
+
+        # Keep legacy top-level keys + salary preferences synced cleanly for Playwright & Matcher
+        if existing_jsa.get("notice_period_days") is not None:
+            onboarding_data["notice_period_days"] = str(existing_jsa["notice_period_days"])
+        if existing_jsa.get("current_salary"):
+            try:
+                curr_v = float(existing_jsa["current_salary"])
+                onboarding_data["current_salary"] = int(curr_v)
+                sal_p = dict(profile.salary_preferences or {})
+                sal_p["min_salary"] = curr_v
+                sal_p["currency"] = str(existing_jsa.get("salary_currency") or sal_p.get("currency") or "INR")
+                profile.salary_preferences = sal_p
+            except Exception:
+                pass
+        if existing_jsa.get("expected_salary"):
+            try:
+                exp_v = float(existing_jsa["expected_salary"])
+                onboarding_data["expected_salary"] = int(exp_v)
+                profile.target_salary_min = exp_v
+            except Exception:
+                pass
+
+        custom_answers = dict(onboarding_data.get("custom_application_answers") or {})
+        custom_answers.update({k: str(v) for k, v in existing_jsa.items() if v is not None})
+        onboarding_data["custom_application_answers"] = custom_answers
+        profile.onboarding_data = onboarding_data
+        flag_modified(profile, "onboarding_data")
+
     await db.commit()
     result = await db.execute(query)
     updated_profile = result.scalars().first()
     if updated_profile:
+        _merge_default_job_answers(updated_profile)
         setattr(updated_profile, "full_name", current_user.full_name)
         setattr(updated_profile, "email", current_user.email)
     return updated_profile

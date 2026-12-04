@@ -117,7 +117,7 @@ class JobPreferencesSchema(BaseModel):
     willing_to_relocate: bool = True
     employment_type: str = "Full-time"  # Full-time, Contract, Internship
     experience_level: str = "Junior"  # Junior, Mid-Level, Senior
-    notice_period: str = "30 Days"  # Immediate, 15 Days, 30 Days, 60 Days, 90 Days
+    notice_period: str = "Immediate"  # Immediate, 15 Days, 30 Days, 60 Days, 90 Days
     preferred_company_types: List[str] = ["Product Companies", "Startups", "Enterprise MNCs"]
     recommended_categories: List[str] = []
 
@@ -192,6 +192,7 @@ class UserProfileUpdate(BaseModel):
     onboarding_data: Optional[Dict[str, Any]] = None
     about_me: Optional[Dict[str, Any]] = None
     job_preferences: Optional[Dict[str, Any]] = None
+    job_site_answers: Optional[Dict[str, Any]] = None
     salary_preferences: Optional[Dict[str, Any]] = None
     ai_analysis: Optional[Dict[str, Any]] = None
     profile_approved: Optional[bool] = None

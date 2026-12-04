@@ -2031,19 +2031,29 @@ class CareerLinkApplierService:
         )
 
         onboarding_data = profile.onboarding_data or {}
+        job_answers = onboarding_data.get("job_site_answers") or {}
         sal_pref = profile.salary_preferences or {}
-        currency_code = str(sal_pref.get("currency") or "INR").upper()
+        currency_code = str(job_answers.get("salary_currency") or sal_pref.get("currency") or "INR").upper()
         try:
-            curr_sal_num = int(onboarding_data.get("current_salary") or sal_pref.get("min_salary") or 500000)
+            curr_sal_num = int(job_answers.get("current_salary") or onboarding_data.get("current_salary") or sal_pref.get("min_salary") or 500000)
         except Exception:
             curr_sal_num = 500000
-        raw_exp_sal = onboarding_data.get("expected_salary") or profile.target_salary_min
+        raw_exp_sal = job_answers.get("expected_salary") or onboarding_data.get("expected_salary") or profile.target_salary_min
         try:
             exp_sal_num = int(raw_exp_sal) if (raw_exp_sal and int(raw_exp_sal) > curr_sal_num) else int(round(curr_sal_num * 1.26 / 10000) * 10000)
         except Exception:
             exp_sal_num = int(round(curr_sal_num * 1.26 / 10000) * 10000)
 
-        notice_saved = onboarding_data.get("notice_period_days") or (onboarding_data.get("about_me") or {}).get("notice_period")
+        notice_days_saved = job_answers.get("notice_period_days") if job_answers.get("notice_period_days") is not None else onboarding_data.get("notice_period_days")
+        notice_label_saved = job_answers.get("notice_period") or (onboarding_data.get("about_me") or {}).get("notice_period") or "Immediate"
+
+        nationality_val = str(job_answers.get("nationality") or "India")
+        country_val = str(job_answers.get("country") or "India")
+        gender_val = str(job_answers.get("gender") or "Decline to self-identify")
+        ethnicity_val = str(job_answers.get("ethnicity") or "Decline to self-identify")
+        disability_val = str(job_answers.get("disability_status") or "Decline to self-identify")
+        veteran_val = str(job_answers.get("military_veteran") or "No")
+        lgbtq_val = str(job_answers.get("lgbtq_status") or "Decline to self-identify")
 
         # Inspect form context globally so paired fields (countryCode+phone, currency+amount) format cleanly
         all_metas = [
@@ -2111,18 +2121,28 @@ class CareerLinkApplierService:
                 value = profile.github_url or profile.portfolio_url or "https://github.com"
             elif has_word("website|portfolio|personal url|blog", meta):
                 value = profile.portfolio_url or profile.github_url or profile.linkedin_url or ""
-            elif has_word("nationality", lbl):
-                value = "India"
-            elif has_word("gender|race|ethnicity|hispanic|latino|disability", lbl):
-                value = "Decline to self-identify"
+            elif has_word("nationality|citizenship|citizen", lbl):
+                value = nationality_val
+                source = "career_profile_answer"
+            elif has_word("gender|sex", lbl):
+                value = gender_val
                 source = "eeo_default"
-            elif has_word("veteran", lbl):
-                value = "No"
+            elif has_word("race|ethnicity|hispanic|latino", lbl):
+                value = ethnicity_val
+                source = "eeo_default"
+            elif has_word("disability|disabled", lbl):
+                value = disability_val
+                source = "eeo_default"
+            elif has_word("lgbtq|sexual orientation|transgender", lbl):
+                value = lgbtq_val
+                source = "eeo_default"
+            elif has_word("veteran|military|armed forces", lbl):
+                value = veteran_val
                 source = "eeo_default"
             elif has_word("country", lbl) and "currently work" not in lbl:
-                value = "India"
+                value = country_val
             elif "in which country" in lbl or "country do you" in lbl:
-                value = "India"
+                value = country_val
             elif "preferred location" in meta or "locationpreference" in meta:
                 value = location_str
             elif has_word("location|city|address|reside|residence", lbl) or "currentlocation" in meta:
@@ -2156,12 +2176,12 @@ class CareerLinkApplierService:
             elif has_word("experience|yoe", meta) or "workexperience" in meta or "years of exp" in meta:
                 value = str(exp_years)
                 source = "experience_computed"
-            elif any(k in meta for k in ["available to join", "availability", "notice period", "when can you join", "join date"]):
-                if notice_saved is not None and str(notice_saved).strip() != "":
-                    n_digits = re.sub(r"\D", "", str(notice_saved))
-                    value = n_digits if ftype == "number" or "days" in meta else str(notice_saved)
+            elif any(k in meta for k in ["available to join", "availability", "notice period", "when can you join", "join date", "how soon"]):
+                if ftype == "number" or "days" in meta:
+                    n_digits = re.sub(r"\D", "", str(notice_days_saved if notice_days_saved is not None else notice_label_saved))
+                    value = n_digits if n_digits else "0"
                 else:
-                    value = "0" if (ftype == "number" or "days" in meta) else "Immediate"
+                    value = str(notice_label_saved or "Immediate")
                 source = "availability_default"
             elif any(k in meta for k in ["cover letter", "cover_letter", "why are you interested", "why do you want", "motivation", "about yourself", "additional information", "anything else", "tell us about"]):
                 value = cover_letter

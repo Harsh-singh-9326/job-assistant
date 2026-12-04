@@ -63,9 +63,10 @@ class ApplicationRunner:
         
         q_norm = question_text.lower().strip()
         
-        # 1. Check exact or fuzzy match in user's learned memory bank
-        for saved_q, saved_ans in {**job_site_answers, **custom_bank}.items():
-            if saved_q.lower().strip() in q_norm or q_norm in saved_q.lower().strip():
+        # 1. Check exact or fuzzy match in user's learned memory bank (long question keys only to prevent short-key collisions)
+        for saved_q, saved_ans in custom_bank.items():
+            sq = saved_q.lower().strip()
+            if len(sq) >= 8 and (sq in q_norm or q_norm in sq):
                 return {
                     "question": question_text,
                     "answer": str(saved_ans),
@@ -74,8 +75,8 @@ class ApplicationRunner:
                     "requires_approval": False,
                     "is_unanswered_alert": False
                 }
-                
-        # 2. Company-preferable questions (Always choose "Yes" / affirmative)
+
+        # 2. Company-preferable questions (read saved preference first, default "Yes")
         company_preferable_keywords = [
             "relocate", "relocation", "willing to relocate",
             "5 days", "five days", "on-site", "onsite", "in-office", "work from office",
@@ -83,16 +84,17 @@ class ApplicationRunner:
             "overtime", "fast-paced", "fast paced", "high pressure", "startup", "travel"
         ]
         if any(kw in q_norm for kw in company_preferable_keywords):
-            # Check if user had specific answer, else company-preferable "Yes"
             if "relocate" in q_norm:
                 ans = job_site_answers.get("willing_to_relocate", "Yes")
-            elif any(k in q_norm for k in ["5 days", "five days", "on-site", "in-office"]):
+            elif any(k in q_norm for k in ["5 days", "five days", "on-site", "onsite", "in-office", "work from office"]):
                 ans = job_site_answers.get("open_to_five_days_onsite", "Yes")
-            elif any(k in q_norm for k in ["shift", "night", "rotational", "on-call"]):
+            elif any(k in q_norm for k in ["shift", "night", "rotational", "on-call", "on call"]):
                 ans = job_site_answers.get("willing_for_shifts_oncall", "Yes")
+            elif any(k in q_norm for k in ["fast-paced", "fast paced", "high pressure", "startup"]):
+                ans = job_site_answers.get("comfortable_fast_paced", "Yes")
             else:
                 ans = "Yes"
-                
+
             return {
                 "question": question_text,
                 "answer": ans,
@@ -102,35 +104,100 @@ class ApplicationRunner:
                 "is_unanswered_alert": False
             }
 
-        # 3. Statutory / Regulatory / Background questions (Always choose "No")
-        statutory_no_keywords = [
-            "military", "veteran", "armed forces", "active duty", "service member",
-            "government", "public sector", "federal employee", "state employee", "civil servant",
-            "security clearance", "clearance required", "active clearance",
-            "felony", "criminal", "conviction", "non-compete", "non compete", "binding agreement", "lawsuit"
-        ]
-        if any(kw in q_norm for kw in statutory_no_keywords):
+        # 3. Statutory / Military / Regulatory / Background / Company History questions (backed by Profile Career Answers)
+        if any(kw in q_norm for kw in ["military", "veteran", "armed forces", "active duty", "service member"]):
             return {
                 "question": question_text,
-                "answer": "No",
+                "answer": str(job_site_answers.get("military_veteran", "No")),
                 "source": "statutory_compliance_default",
                 "verified": True,
                 "requires_approval": False,
                 "is_unanswered_alert": False
             }
-
-        # 4. Work authorization & visa sponsorship
-        if any(kw in q_norm for kw in ["authorized", "authorization", "legally authorized", "right to work"]):
-            ans = job_site_answers.get("legally_authorized_to_work", "Yes")
+        if any(kw in q_norm for kw in ["government", "public sector", "federal employee", "state employee", "civil servant"]):
             return {
                 "question": question_text,
-                "answer": ans,
+                "answer": str(job_site_answers.get("government_employed", "No")),
+                "source": "statutory_compliance_default",
+                "verified": True,
+                "requires_approval": False,
+                "is_unanswered_alert": False
+            }
+        if any(kw in q_norm for kw in ["security clearance", "clearance required", "active clearance"]):
+            return {
+                "question": question_text,
+                "answer": str(job_site_answers.get("security_clearance", "No")),
+                "source": "statutory_compliance_default",
+                "verified": True,
+                "requires_approval": False,
+                "is_unanswered_alert": False
+            }
+        if any(kw in q_norm for kw in ["felony", "criminal", "conviction", "non-compete", "non compete", "binding agreement", "lawsuit"]):
+            return {
+                "question": question_text,
+                "answer": str(job_site_answers.get("non_compete_or_convictions", "No")),
+                "source": "statutory_compliance_default",
+                "verified": True,
+                "requires_approval": False,
+                "is_unanswered_alert": False
+            }
+        if any(kw in q_norm for kw in ["background check", "drug test", "background screening"]):
+            return {
+                "question": question_text,
+                "answer": str(job_site_answers.get("background_check_consent", "Yes")),
+                "source": "statutory_compliance_default",
+                "verified": True,
+                "requires_approval": False,
+                "is_unanswered_alert": False
+            }
+        if any(kw in q_norm for kw in ["at least 18", "18 years", "legal working age"]):
+            return {
+                "question": question_text,
+                "answer": str(job_site_answers.get("over_18", "Yes")),
+                "source": "statutory_compliance_default",
+                "verified": True,
+                "requires_approval": False,
+                "is_unanswered_alert": False
+            }
+        if any(kw in q_norm for kw in ["previously worked", "former employee", "worked here before", "worked at "]):
+            return {
+                "question": question_text,
+                "answer": str(job_site_answers.get("previously_worked_at_company", "No")),
+                "source": "company_history_default",
+                "verified": True,
+                "requires_approval": False,
+                "is_unanswered_alert": False
+            }
+        if any(kw in q_norm for kw in ["relative", "family member", "friends working", "know anyone at"]):
+            return {
+                "question": question_text,
+                "answer": str(job_site_answers.get("relatives_at_company", "No")),
+                "source": "company_history_default",
+                "verified": True,
+                "requires_approval": False,
+                "is_unanswered_alert": False
+            }
+        if any(kw in q_norm for kw in ["how did you hear", "where did you hear", "referral source", "source of application"]):
+            return {
+                "question": question_text,
+                "answer": str(job_site_answers.get("how_did_you_hear", "Company Career Website")),
+                "source": "referral_source_default",
+                "verified": True,
+                "requires_approval": False,
+                "is_unanswered_alert": False
+            }
+
+        # 4. Nationality, Citizenship, Work authorization & visa sponsorship
+        if any(kw in q_norm for kw in ["nationality", "citizen", "citizenship"]):
+            return {
+                "question": question_text,
+                "answer": str(job_site_answers.get("nationality", "India")),
                 "source": "work_authorization_policy",
                 "verified": True,
                 "requires_approval": False,
                 "is_unanswered_alert": False
             }
-            
+
         if any(kw in q_norm for kw in ["sponsorship", "visa", "require sponsorship"]):
             ans = job_site_answers.get("requires_visa_sponsorship", "No")
             return {
@@ -142,12 +209,61 @@ class ApplicationRunner:
                 "is_unanswered_alert": False
             }
 
-        # 5. Notice Period / Availability
-        if any(kw in q_norm for kw in ["notice period", "availability", "how soon", "start date", "when can you join"]):
-            ans = job_site_answers.get("notice_period", "Immediate / Available Now")
+        if any(kw in q_norm for kw in ["authorized", "authorization", "legally authorized", "right to work"]):
+            ans = job_site_answers.get("legally_authorized_to_work", "Yes")
             return {
                 "question": question_text,
                 "answer": ans,
+                "source": "work_authorization_policy",
+                "verified": True,
+                "requires_approval": False,
+                "is_unanswered_alert": False
+            }
+
+        # 5. Voluntary EEO (Gender / Ethnicity / Disability / LGBTQ)
+        if any(kw in q_norm for kw in ["gender", "sex"]):
+            return {
+                "question": question_text,
+                "answer": str(job_site_answers.get("gender", "Decline to self-identify")),
+                "source": "eeo_default",
+                "verified": True,
+                "requires_approval": False,
+                "is_unanswered_alert": False
+            }
+        if any(kw in q_norm for kw in ["ethnicity", "race", "hispanic", "latino"]):
+            return {
+                "question": question_text,
+                "answer": str(job_site_answers.get("ethnicity", "Decline to self-identify")),
+                "source": "eeo_default",
+                "verified": True,
+                "requires_approval": False,
+                "is_unanswered_alert": False
+            }
+        if "disability" in q_norm or "disabled" in q_norm:
+            return {
+                "question": question_text,
+                "answer": str(job_site_answers.get("disability_status", "Decline to self-identify")),
+                "source": "eeo_default",
+                "verified": True,
+                "requires_approval": False,
+                "is_unanswered_alert": False
+            }
+        if "lgbtq" in q_norm or "sexual orientation" in q_norm or "transgender" in q_norm:
+            return {
+                "question": question_text,
+                "answer": str(job_site_answers.get("lgbtq_status", "Decline to self-identify")),
+                "source": "eeo_default",
+                "verified": True,
+                "requires_approval": False,
+                "is_unanswered_alert": False
+            }
+
+        # 6. Notice Period / Immediate to Join Availability
+        if any(kw in q_norm for kw in ["notice period", "availability", "available to join", "how soon", "start date", "when can you join"]):
+            ans = job_site_answers.get("notice_period", "Immediate")
+            return {
+                "question": question_text,
+                "answer": str(ans),
                 "source": "availability_policy",
                 "verified": True,
                 "requires_approval": False,
