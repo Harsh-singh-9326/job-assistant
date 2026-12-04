@@ -237,24 +237,24 @@ export default function LandingPage() {
               </SignedIn>
             </div>
 
-            <div className="grid grid-cols-3 gap-4 border-t border-line pt-6 sm:max-w-lg">
+            <div className="grid grid-cols-3 gap-3 sm:gap-4 border-t border-line pt-6 sm:max-w-lg">
               <div>
-                <div className="font-mono text-2xl font-semibold text-ink tabular-nums">
+                <div className="font-mono text-xl sm:text-2xl font-semibold text-ink tabular-nums">
                   95%
                 </div>
-                <div className="text-xs text-ink-muted">Less manual busywork</div>
+                <div className="text-[11px] sm:text-xs text-ink-muted">Less manual busywork</div>
               </div>
               <div>
-                <div className="font-mono text-2xl font-semibold text-ink tabular-nums">
+                <div className="font-mono text-xl sm:text-2xl font-semibold text-ink tabular-nums">
                   5-Check
                 </div>
-                <div className="text-xs text-ink-muted">Ghost-job verification</div>
+                <div className="text-[11px] sm:text-xs text-ink-muted">Ghost-job verification</div>
               </div>
               <div>
-                <div className="font-mono text-2xl font-semibold text-ink tabular-nums">
+                <div className="font-mono text-xl sm:text-2xl font-semibold text-ink tabular-nums">
                   0%
                 </div>
-                <div className="text-xs text-ink-muted">Resume fabrication</div>
+                <div className="text-[11px] sm:text-xs text-ink-muted">Resume fabrication</div>
               </div>
             </div>
           </FadeIn>

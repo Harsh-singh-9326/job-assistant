@@ -7,27 +7,37 @@ import { ArrowLeft, CheckCircle2, ShieldCheck } from 'lucide-react';
 
 export default function SignUpPage() {
   return (
-    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+    <div className="flex min-h-full flex-col bg-canvas text-ink">
       {/* Top Bar */}
-      <header className="flex h-16 items-center justify-between border-b border-line px-4 sm:px-8">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-2 text-xs font-medium text-ink-secondary hover:text-ink transition-colors"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Back to JobOrbit</span>
-        </Link>
-
-        <div className="text-xs text-ink-muted">
-          Already have an account?{' '}
-          <Link href="/login" className="font-medium text-brand-600 hover:underline">
-            Sign in
+      <header className="sticky top-0 z-30 shrink-0 border-b border-line bg-canvas/95 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-2.5 text-sm font-medium text-ink-secondary hover:text-ink transition-colors"
+          >
+            <ArrowLeft className="h-4 w-4 shrink-0" />
+            <img
+              src="/joborbit-logo.png"
+              alt="JobOrbit"
+              className="h-6 w-auto"
+            />
+            <span className="font-semibold text-ink">JobOrbit</span>
           </Link>
+
+          <div className="text-xs sm:text-sm text-ink-muted">
+            <span className="hidden sm:inline">Already have an account? </span>
+            <Link
+              href="/login"
+              className="font-medium text-brand-600 hover:text-brand-700 hover:underline"
+            >
+              Sign in
+            </Link>
+          </div>
         </div>
       </header>
 
       {/* Split Auth Content */}
-      <div className="mx-auto grid w-full max-w-5xl flex-1 grid-cols-1 items-center gap-10 px-4 py-10 sm:px-8 lg:grid-cols-12">
+      <div className="mx-auto grid w-full max-w-5xl flex-1 grid-cols-1 items-center gap-10 px-4 py-8 sm:px-8 sm:py-12 lg:grid-cols-12">
         {/* Left Context Column */}
         <div className="hidden space-y-6 lg:col-span-5 lg:block">
           <div className="flex items-center gap-2.5">
