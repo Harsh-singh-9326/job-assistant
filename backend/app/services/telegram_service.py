@@ -685,6 +685,154 @@ class TelegramBotService:
             "recruiter_author": recruiter_author
         }
 
+    def _present_career_ready_draft(self, user: User, chat_id: int, career_url: str, res: Dict[str, Any]):
+        from app.services.career_link_applier import SCREENSHOT_DIR
+
+        shot_name = res.get("screenshot_filename")
+        shot_path = os.path.join(SCREENSHOT_DIR, os.path.basename(shot_name)) if shot_name else None
+        fields = res.get("fields") or []
+        ats_check = res.get("ats_check") or {}
+        ats_score = ats_check.get("ats_score", 0)
+        rec_type = res.get("recommended_resume_type", "auto")
+
+        draft_id = uuid.uuid4().hex[:12]
+        self._career_drafts[draft_id] = {
+            "user_id": user.id,
+            "url": res.get("url") or career_url,
+            "fields": fields,
+            "cover_letter": res.get("cover_letter", ""),
+            "resume_type": rec_type,
+            "job_id": res.get("job_id"),
+            "job_title": res.get("job_title", ""),
+            "company_name": res.get("company_name", ""),
+        }
+
+        if shot_path and os.path.exists(shot_path):
+            self.send_photo(
+                chat_id,
+                shot_path,
+                caption=f"📸 Inspected Career Form: {res.get('job_title')} @ {res.get('company_name')}",
+            )
+
+        preview_lines = []
+        for idx, f in enumerate(fields[:12], 1):
+            val_str = str(f.get("value") or "").replace("\n", " ")[:45]
+            preview_lines.append(f"{idx}. <b>{f.get('label', '')[:38]}</b>: <code>{val_str or '(blank)'}</code>")
+        if len(fields) > 12:
+            preview_lines.append(f"<i>...and {len(fields) - 12} more controls ready to fill</i>")
+
+        inline_keyboard = {
+            "inline_keyboard": [
+                [
+                    {"text": "🧪 Dry Run + Audit DOCX", "callback_data": f"career_dry:{draft_id}"},
+                    {"text": "🚀 Fill All & Submit Live", "callback_data": f"career_submit:{draft_id}"},
+                ],
+                [
+                    {"text": "🌐 Open Career Page", "url": res.get("url") or career_url},
+                ],
+            ]
+        }
+
+        msg_body = (
+            f"✅ <b>Career Application Form Ready!</b>\n"
+            f"<b>Company:</b> {res.get('company_name')}\n"
+            f"<b>Role:</b> {res.get('job_title')}\n"
+            f"<b>Portal:</b> {res.get('portal_type')} (<code>{res.get('domain')}</code>)\n"
+            f"<b>ATS Score:</b> <b>{ats_score}%</b> → "
+            f"{'AI-Tailored ATS Resume (<85%)' if ats_check.get('needs_tailoring') else 'Original Master Resume (≥85%)'}\n"
+            f"<b>Controls Found:</b> {len(fields)} form boxes + Tailored Cover Letter\n\n"
+            f"📋 <b>Pre-Filled Preview:</b>\n" + "\n".join(preview_lines) + "\n\n"
+            f"<i>Tap <b>Dry Run + Audit DOCX</b> to test-fill &amp; inspect the Word report, or <b>Fill All &amp; Submit Live</b> to submit on the website.</i>"
+        )
+        self.send_message(chat_id, msg_body, reply_markup=inline_keyboard)
+
+    def _present_career_submit_outcome(self, chat_id: int, draft_id: Optional[str], url: str, res: Dict[str, Any], dry_run: bool = False):
+        from app.services.career_link_applier import SCREENSHOT_DIR, AUDIT_DIR
+
+        if res.get("status") == "captcha_required":
+            cap_name = res.get("captcha_image_filename") or res.get("screenshot_filename")
+            cap_path = os.path.join(SCREENSHOT_DIR, os.path.basename(cap_name)) if cap_name else None
+            if cap_path and os.path.exists(cap_path):
+                self.send_photo(
+                    chat_id,
+                    cap_path,
+                    caption=f"🧩 Visual CAPTCHA on {res.get('company_name') or 'Career Portal'}",
+                )
+            self._pending_otp_sessions[chat_id] = {
+                "challenge_type": "captcha",
+                "session_id": res.get("challenge_session_id"),
+                "action": "submit",
+                "draft_id": draft_id,
+                "dry_run": dry_run,
+                "url": url,
+            }
+            self.send_message(
+                chat_id,
+                f"🧩 <b>CAPTCHA Verification Needed ({res.get('company_name')})</b>\n\n"
+                f"{res.get('message')}\n\n"
+                f"👉 <b>Reply with the exact CAPTCHA characters</b> above within 3 minutes (e.g. <code>a7X9k</code> or <code>/captcha a7X9k</code>) to enter them live &amp; finish submitting!\n"
+                f"<i>(Type <code>/cancel</code> to abort.)</i>"
+            )
+            return
+
+        if res.get("status") == "otp_required":
+            shot_name = res.get("screenshot_filename")
+            shot_path = os.path.join(SCREENSHOT_DIR, os.path.basename(shot_name)) if shot_name else None
+            if shot_path and os.path.exists(shot_path):
+                self.send_photo(chat_id, shot_path, caption="🔐 Career Portal Email OTP Prompt")
+            self._pending_otp_sessions[chat_id] = {
+                "challenge_type": "otp",
+                "session_id": res.get("challenge_session_id"),
+                "action": "submit",
+                "draft_id": draft_id,
+                "dry_run": dry_run,
+                "url": url,
+            }
+            self.send_message(
+                chat_id,
+                f"🔐 <b>Email OTP Verification Required</b>\n\n"
+                f"{res.get('message')}\n\n"
+                f"👉 Reply with your 4–8 digit OTP code here within 3 minutes to complete submission."
+            )
+            return
+
+        shot_name = res.get("screenshot_filename")
+        if shot_name:
+            shot_path = os.path.join(SCREENSHOT_DIR, os.path.basename(shot_name))
+            if os.path.exists(shot_path):
+                self.send_photo(
+                    chat_id,
+                    shot_path,
+                    caption=f"📸 Verification Screenshot ({res.get('pipeline_stage')})",
+                )
+
+        audit_name = res.get("audit_doc_filename")
+        if audit_name:
+            audit_path = os.path.join(AUDIT_DIR, os.path.basename(audit_name))
+            if os.path.exists(audit_path):
+                self.send_document(
+                    chat_id,
+                    audit_path,
+                    caption="📑 Fill Audit Report (.docx) — Every option, cover letter & screenshot",
+                )
+
+        field_results = res.get("field_results") or []
+        ok_count = sum(
+            1 for fr in field_results
+            if not str(fr.get("fill_status", "")).startswith(("SKIPPED", "FAILED"))
+        )
+        self.send_message(
+            chat_id,
+            f"{'✅ <b>Application Submitted Live!</b>' if res.get('status') == 'applied' else '📋 <b>Career Form Execution Complete</b>'}\n\n"
+            f"<b>Company:</b> {res.get('company_name')}\n"
+            f"<b>Role:</b> {res.get('job_title')}\n"
+            f"<b>Pipeline Stage:</b> {res.get('pipeline_stage')}\n"
+            f"<b>Resume Attached:</b> {res.get('resume_used')}\n"
+            f"<b>Fields Populated:</b> {ok_count} / {len(field_results)}\n\n"
+            f"{res.get('message')}\n\n"
+            f"👉 Review the attached <b>.docx Audit Report</b> and verification screenshot above!"
+        )
+
     async def process_career_link_message(
         self,
         user: User,
@@ -739,6 +887,8 @@ class TelegramBotService:
 
                 if res.get("status") == "otp_required":
                     self._pending_otp_sessions[chat_id] = {
+                        "challenge_type": "otp",
+                        "session_id": res.get("challenge_session_id"),
                         "action": "inspect",
                         "url": res.get("url") or career_url,
                     }
@@ -748,7 +898,7 @@ class TelegramBotService:
                         chat_id,
                         f"🔐 <b>Email OTP Verification Required ({res.get('domain')})</b>\n\n"
                         f"{res.get('message')}\n\n"
-                        f"👉 <b>Reply with your 4–8 digit OTP code</b> right here (e.g. <code>482910</code> or <code>/otp 482910</code>) to verify and continue onto the application form."
+                        f"👉 <b>Reply with your 4–8 digit OTP code</b> right here within 3 minutes (e.g. <code>482910</code> or <code>/otp 482910</code>) to verify and continue."
                     )
                     return
 
@@ -764,61 +914,7 @@ class TelegramBotService:
                     )
                     return
 
-                fields = res.get("fields") or []
-                ats_check = res.get("ats_check") or {}
-                ats_score = ats_check.get("ats_score", 0)
-                rec_type = res.get("recommended_resume_type", "auto")
-
-                draft_id = uuid.uuid4().hex[:12]
-                self._career_drafts[draft_id] = {
-                    "user_id": user.id,
-                    "url": res.get("url") or career_url,
-                    "fields": fields,
-                    "cover_letter": res.get("cover_letter", ""),
-                    "resume_type": rec_type,
-                    "job_id": res.get("job_id"),
-                    "job_title": res.get("job_title", ""),
-                    "company_name": res.get("company_name", ""),
-                }
-
-                if shot_path and os.path.exists(shot_path):
-                    self.send_photo(
-                        chat_id,
-                        shot_path,
-                        caption=f"📸 Inspected Career Form: {res.get('job_title')} @ {res.get('company_name')}",
-                    )
-
-                preview_lines = []
-                for idx, f in enumerate(fields[:12], 1):
-                    val_str = str(f.get("value") or "").replace("\n", " ")[:45]
-                    preview_lines.append(f"{idx}. <b>{f.get('label', '')[:38]}</b>: <code>{val_str or '(blank)'}</code>")
-                if len(fields) > 12:
-                    preview_lines.append(f"<i>...and {len(fields) - 12} more controls ready to fill</i>")
-
-                inline_keyboard = {
-                    "inline_keyboard": [
-                        [
-                            {"text": "🧪 Dry Run + Audit DOCX", "callback_data": f"career_dry:{draft_id}"},
-                            {"text": "🚀 Fill All & Submit Live", "callback_data": f"career_submit:{draft_id}"},
-                        ],
-                        [
-                            {"text": "🌐 Open Career Page", "url": res.get("url") or career_url},
-                        ],
-                    ]
-                }
-
-                msg_body = (
-                    f"✅ <b>Career Application Form Ready!</b>\n"
-                    f"<b>Company:</b> {res.get('company_name')}\n"
-                    f"<b>Role:</b> {res.get('job_title')}\n"
-                    f"<b>Portal:</b> {res.get('portal_type')} (<code>{res.get('domain')}</code>)\n"
-                    f"<b>ATS Score:</b> <b>{ats_score}%</b> → "
-                    f"{'AI-Tailored ATS Resume (<85%)' if ats_check.get('needs_tailoring') else 'Original Master Resume (≥85%)'}\n"
-                    f"<b>Controls Found:</b> {len(fields)} form boxes + Tailored Cover Letter\n\n"
-                    f"📋 <b>Pre-Filled Preview:</b>\n" + "\n".join(preview_lines) + "\n\n"
-                    f"<i>Tap <b>Dry Run + Audit DOCX</b> to test-fill &amp; inspect the Word report, or <b>Fill All &amp; Submit Live</b> to submit on the website.</i>"
-                )
-                self.send_message(chat_id, msg_body, reply_markup=inline_keyboard)
+                self._present_career_ready_draft(user, chat_id, career_url, res)
         except Exception as exc:
             logger.error(f"Career link Telegram inspection error: {exc}", exc_info=True)
             self.send_message(
@@ -834,7 +930,7 @@ class TelegramBotService:
         dry_run: bool = False,
         otp_code: Optional[str] = None,
     ):
-        from app.services.career_link_applier import career_link_applier, SCREENSHOT_DIR, AUDIT_DIR
+        from app.services.career_link_applier import career_link_applier
 
         draft = self._career_drafts.get(draft_id)
         if not draft or draft.get("user_id") != user.id:
@@ -875,58 +971,7 @@ class TelegramBotService:
                     otp_code=otp_code,
                     dry_run=dry_run,
                 )
-
-                shot_name = res.get("screenshot_filename")
-                if shot_name:
-                    shot_path = os.path.join(SCREENSHOT_DIR, os.path.basename(shot_name))
-                    if os.path.exists(shot_path):
-                        self.send_photo(
-                            chat_id,
-                            shot_path,
-                            caption=f"📸 Verification Screenshot ({res.get('pipeline_stage')})",
-                        )
-
-                if res.get("status") == "otp_required":
-                    self._pending_otp_sessions[chat_id] = {
-                        "action": "submit",
-                        "draft_id": draft_id,
-                        "dry_run": dry_run,
-                        "url": draft["url"],
-                    }
-                    self.send_message(
-                        chat_id,
-                        f"🔐 <b>Email OTP Verification Required</b>\n\n"
-                        f"{res.get('message')}\n\n"
-                        f"👉 Reply with your 4–8 digit OTP code here to complete submission."
-                    )
-                    return
-
-                audit_name = res.get("audit_doc_filename")
-                if audit_name:
-                    audit_path = os.path.join(AUDIT_DIR, os.path.basename(audit_name))
-                    if os.path.exists(audit_path):
-                        self.send_document(
-                            chat_id,
-                            audit_path,
-                            caption=f"📑 Fill Audit Report (.docx) — Every option, cover letter & screenshot",
-                        )
-
-                field_results = res.get("field_results") or []
-                ok_count = sum(
-                    1 for fr in field_results
-                    if not str(fr.get("fill_status", "")).startswith(("SKIPPED", "FAILED"))
-                )
-                self.send_message(
-                    chat_id,
-                    f"{'✅ <b>Application Submitted Live!</b>' if res.get('status') == 'applied' else '📋 <b>Career Form Execution Complete</b>'}\n\n"
-                    f"<b>Company:</b> {res.get('company_name')}\n"
-                    f"<b>Role:</b> {res.get('job_title')}\n"
-                    f"<b>Pipeline Stage:</b> {res.get('pipeline_stage')}\n"
-                    f"<b>Resume Attached:</b> {res.get('resume_used')}\n"
-                    f"<b>Fields Populated:</b> {ok_count} / {len(field_results)}\n\n"
-                    f"{res.get('message')}\n\n"
-                    f"👉 Review the attached <b>.docx Audit Report</b> and verification screenshot above!"
-                )
+                self._present_career_submit_outcome(chat_id, draft_id, draft["url"], res, dry_run=dry_run)
         except Exception as exc:
             logger.error(f"Career link Telegram submit error: {exc}", exc_info=True)
             self.send_message(chat_id, f"❌ <b>Career form execution error:</b> {str(exc)[:220]}")
@@ -1423,28 +1468,70 @@ class TelegramBotService:
                                         self.send_message(chat_id, "\n".join(lines_msg))
                                     continue
 
-                                # 1C. Check if chat is waiting for a Career Portal Email OTP code BEFORE connect-code check
+                                # 1C. Check if chat is waiting for a live CAPTCHA or Email OTP reply BEFORE connect-code check
                                 if chat_id in self._pending_otp_sessions:
-                                    otp_match = re.match(r"^(?:/otp\s+)?([A-Za-z0-9]{4,10})$", text.strip(), re.I)
-                                    if otp_match:
+                                    if cmd_lower in {"/cancel", "cancel"}:
+                                        self._pending_otp_sessions.pop(chat_id, None)
+                                        self.send_message(chat_id, "🛑 Cancelled pending CAPTCHA / OTP challenge.")
+                                        continue
+                                    code_match = re.match(r"^(?:/(?:otp|captcha)\s+)?([A-Za-z0-9_-]{3,16})$", text.strip(), re.I)
+                                    if code_match:
                                         user = await self.get_user_by_chat_id(chat_id)
                                         if user:
+                                            from app.services.career_link_applier import career_link_applier
+
                                             pending = self._pending_otp_sessions.pop(chat_id)
-                                            otp_val = otp_match.group(1).strip()
+                                            code_val = code_match.group(1).strip()
+                                            challenge_type = pending.get("challenge_type", "otp")
+                                            session_id = pending.get("session_id")
+
+                                            if session_id:
+                                                self.send_message(
+                                                    chat_id,
+                                                    f"⚡ Applying your {'CAPTCHA' if challenge_type == 'captcha' else 'OTP'} code into the live browser session..."
+                                                )
+                                                hitl_res = await career_link_applier.resolve_hitl_challenge(
+                                                    user_id=user.id, session_id=session_id, code=code_val
+                                                )
+                                                if hitl_res.get("status") != "session_expired":
+                                                    if hitl_res.get("status") == "error":
+                                                        self.send_message(chat_id, f"❌ {hitl_res.get('message')}")
+                                                    elif pending.get("action") == "inspect" and hitl_res.get("status") == "ready":
+                                                        self._present_career_ready_draft(user, chat_id, pending["url"], hitl_res)
+                                                    elif hitl_res.get("status") == "otp_required" and pending.get("action") == "inspect":
+                                                        self._pending_otp_sessions[chat_id] = pending
+                                                        self.send_message(chat_id, f"⚠️ {hitl_res.get('message')}")
+                                                    else:
+                                                        self._present_career_submit_outcome(
+                                                            chat_id,
+                                                            pending.get("draft_id"),
+                                                            pending.get("url", ""),
+                                                            hitl_res,
+                                                            dry_run=bool(pending.get("dry_run", False)),
+                                                        )
+                                                    continue
+
+                                            # Fallback if live session expired: CAPTCHA cannot reuse stale session, OTP can retry saved state
+                                            if challenge_type == "captcha":
+                                                self.send_message(
+                                                    chat_id,
+                                                    "⏱️ That CAPTCHA session timed out (3-minute limit). Send the career URL again or tap Submit to get a fresh CAPTCHA image."
+                                                )
+                                                continue
                                             if pending.get("action") == "submit" and pending.get("draft_id"):
                                                 await self.execute_career_draft(
                                                     user=user,
                                                     chat_id=chat_id,
                                                     draft_id=pending["draft_id"],
                                                     dry_run=bool(pending.get("dry_run", False)),
-                                                    otp_code=otp_val,
+                                                    otp_code=code_val,
                                                 )
                                             else:
                                                 await self.process_career_link_message(
                                                     user=user,
                                                     chat_id=chat_id,
                                                     career_url=pending["url"],
-                                                    otp_code=otp_val,
+                                                    otp_code=code_val,
                                                 )
                                             continue
 

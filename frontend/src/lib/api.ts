@@ -850,6 +850,19 @@ export const api = {
     return res.json();
   },
 
+  async resolveCareerChallenge(payload: { session_id: string; code: string }) {
+    const res = await fetch(`${API_BASE}/career-apply/resolve-challenge`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to resolve verification challenge');
+    }
+    return res.json();
+  },
+
   async getDefaultPortalPassword(reveal: boolean = false) {
     const res = await fetch(`${API_BASE}/career-apply/default-password?reveal=${reveal}`, {
       headers: getHeaders(),

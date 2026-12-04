@@ -23,6 +23,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from playwright.async_api import async_playwright, Page, Frame, Locator, BrowserContext
 
 from app.config import settings
+from app.core.database import AsyncSessionLocal
 from app.core.security import encrypt_credential, decrypt_credential
 from app.models.user import User
 from app.models.profile import UserProfile, ResumeDocument
@@ -40,9 +41,16 @@ logger = logging.getLogger(__name__)
 SCREENSHOT_DIR = os.path.join(settings.GENERATED_RESUMES_DIR, "screenshots")
 AUDIT_DIR = os.path.join(settings.GENERATED_RESUMES_DIR, "audits")
 STATE_DIR = os.path.join(settings.GENERATED_RESUMES_DIR, "browser_states")
+HITL_SOCKET_DIR = "/tmp"
+HITL_TIMEOUT_SECONDS = 180
 os.makedirs(SCREENSHOT_DIR, exist_ok=True)
 os.makedirs(AUDIT_DIR, exist_ok=True)
 os.makedirs(STATE_DIR, exist_ok=True)
+
+
+def _hitl_socket_path(session_id: str) -> str:
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "", session_id or "")
+    return os.path.join(HITL_SOCKET_DIR, f"joborbit_hitl_{safe_id}.sock")
 
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -669,6 +677,210 @@ class CareerLinkApplierService:
             return info
         except Exception:
             return None
+
+    async def _detect_form_captcha_info(
+        self, scope: Page | Frame, page: Page, user_id: str
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Detects a visible portal-native image/text CAPTCHA input box and captures a zoomed screenshot
+        of the CAPTCHA image so the human user can read and reply with the characters in Telegram or Web UI.
+        Never attempts to solve or OCR CAPTCHAs automatically.
+        """
+        try:
+            info = await scope.evaluate(
+                """() => {
+                    const input = Array.from(document.querySelectorAll('input')).find(el => {
+                        if (el.type === 'hidden') return false;
+                        const r = el.getBoundingClientRect();
+                        if (r.width === 0 || r.height === 0) return false;
+                        const m = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+                        return /\\bcaptcha\\b/.test(m);
+                    });
+                    if (!input) return null;
+
+                    let selector = '';
+                    if (input.id) selector = `input[id="${input.id.replace(/"/g, '\\"')}"]`;
+                    else if (input.name) selector = `input[name="${input.name.replace(/"/g, '\\"')}"]`;
+
+                    const container = input.closest('.d-flex, [class*="captcha" i], .form-group, div') || input.parentElement;
+                    if (container) container.scrollIntoView({ block: 'center' });
+                    else input.scrollIntoView({ block: 'center' });
+
+                    return {
+                        selector,
+                        label: input.placeholder || input.name || 'Captcha',
+                    };
+                }"""
+            )
+            if not info:
+                return None
+
+            await page.wait_for_timeout(300)
+            clip_rect = await scope.evaluate(
+                """() => {
+                    const input = Array.from(document.querySelectorAll('input')).find(el => {
+                        if (el.type === 'hidden') return false;
+                        const m = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '')).toLowerCase();
+                        return /\\bcaptcha\\b/.test(m);
+                    });
+                    if (!input) return null;
+                    const parent = input.closest('div.d-flex, [class*="captcha" i], div') || input.parentElement;
+                    const grand = parent && parent.parentElement ? parent.parentElement : parent;
+                    const img = (grand && grand.querySelector('img, canvas')) || document.querySelector('img[src*="captcha" i], img[alt*="captcha" i]');
+                    const target = img || grand || parent;
+                    const r = target.getBoundingClientRect();
+                    if (!r || r.width < 20 || r.height < 12) return null;
+                    return {
+                        x: Math.max(0, Math.floor(r.x) - 10),
+                        y: Math.max(0, Math.floor(r.y) - 10),
+                        width: Math.min(800, Math.ceil(r.width) + 20),
+                        height: Math.min(400, Math.ceil(r.height) + 20),
+                    };
+                }"""
+            )
+
+            captcha_shot = None
+            if clip_rect:
+                try:
+                    fname = f"captcha_{user_id[:8]}_{uuid.uuid4().hex[:8]}.png"
+                    fpath = os.path.join(SCREENSHOT_DIR, fname)
+                    await page.screenshot(path=fpath, clip=clip_rect)
+                    captcha_shot = fname
+                except Exception as ce:
+                    logger.debug(f"Clipped captcha screenshot fallback to viewport: {ce}")
+
+            if not captcha_shot:
+                captcha_shot = await self._take_screenshot(page, user_id, "captcha")
+
+            return {
+                "selector": info.get("selector") or 'input[name*="captcha" i], input[id*="captcha" i]',
+                "label": info.get("label") or "Captcha",
+                "captcha_image_filename": captcha_shot,
+            }
+        except Exception as e:
+            logger.debug(f"_detect_form_captcha_info error: {e}")
+            return None
+
+    async def _launch_hitl_session(
+        self,
+        session_id: str,
+        user_id: str,
+        playwright_inst: Any,
+        browser: Any,
+        resolver_fn: Any,
+    ) -> None:
+        """
+        Keeps the live Playwright browser open up to HITL_TIMEOUT_SECONDS listening on a UNIX domain socket
+        so any Uvicorn worker (Web UI or Telegram) can deliver the human's Captcha/OTP input into the exact same session.
+        """
+        sock_path = _hitl_socket_path(session_id)
+        try:
+            if os.path.exists(sock_path):
+                os.unlink(sock_path)
+        except Exception:
+            pass
+
+        done_event = asyncio.Event()
+        result_lock = asyncio.Lock()
+
+        async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+            try:
+                raw = await asyncio.wait_for(reader.readline(), timeout=15.0)
+                if not raw:
+                    writer.write(json.dumps({"error": "Empty HITL request."}).encode("utf-8") + b"\n")
+                    await writer.drain()
+                    return
+                req = json.loads(raw.decode("utf-8"))
+                if req.get("user_id") != user_id:
+                    writer.write(json.dumps({"error": "Unauthorized HITL session access."}).encode("utf-8") + b"\n")
+                    await writer.drain()
+                    return
+                code = str(req.get("code") or "").strip()
+                if not code:
+                    writer.write(json.dumps({"error": "Verification code cannot be empty."}).encode("utf-8") + b"\n")
+                    await writer.drain()
+                    return
+
+                async with result_lock:
+                    resp = await resolver_fn(code)
+                    writer.write(json.dumps(resp, default=str).encode("utf-8") + b"\n")
+                    await writer.drain()
+                    if resp.get("status") not in ("captcha_required", "otp_required"):
+                        done_event.set()
+            except Exception as exc:
+                try:
+                    writer.write(json.dumps({"status": "error", "message": f"HITL handler failed: {str(exc)[:200]}"}).encode("utf-8") + b"\n")
+                    await writer.drain()
+                except Exception:
+                    pass
+                done_event.set()
+            finally:
+                try:
+                    writer.close()
+                except Exception:
+                    pass
+
+        server = await asyncio.start_unix_server(handle_client, path=sock_path)
+
+        async def lifecycle():
+            try:
+                await asyncio.wait_for(done_event.wait(), timeout=HITL_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                logger.info(f"HITL browser session {session_id} timed out after {HITL_TIMEOUT_SECONDS}s.")
+            except Exception as e:
+                logger.warning(f"HITL lifecycle error for {session_id}: {e}")
+            finally:
+                server.close()
+                try:
+                    await server.wait_closed()
+                except Exception:
+                    pass
+                try:
+                    if os.path.exists(sock_path):
+                        os.unlink(sock_path)
+                except Exception:
+                    pass
+                try:
+                    await browser.close()
+                except Exception:
+                    pass
+                try:
+                    await playwright_inst.stop()
+                except Exception:
+                    pass
+
+        asyncio.create_task(lifecycle())
+
+    async def resolve_hitl_challenge(
+        self, user_id: str, session_id: str, code: str
+    ) -> Dict[str, Any]:
+        """Sends human-supplied CAPTCHA or OTP input to the live paused Playwright session (worker-agnostic)."""
+        sock_path = _hitl_socket_path(session_id)
+        if not os.path.exists(sock_path):
+            return {
+                "status": "session_expired",
+                "message": "This live browser challenge session expired (3-minute limit). Please re-run the application link.",
+            }
+        try:
+            reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(sock_path), timeout=5.0)
+            payload = json.dumps({"user_id": user_id, "code": code.strip()}).encode("utf-8") + b"\n"
+            writer.write(payload)
+            await writer.drain()
+            raw_resp = await asyncio.wait_for(reader.readline(), timeout=60.0)
+            writer.close()
+            if not raw_resp:
+                return {"status": "session_expired", "message": "No response from live browser session."}
+            return json.loads(raw_resp.decode("utf-8"))
+        except (FileNotFoundError, ConnectionRefusedError):
+            return {
+                "status": "session_expired",
+                "message": "This live browser challenge session expired (3-minute limit). Please re-run the application link.",
+            }
+        except Exception as exc:
+            return {
+                "status": "error",
+                "message": f"Failed to deliver code to live browser: {str(exc)[:180]}",
+            }
 
     @staticmethod
     async def _detect_otp_wall(page: Page) -> bool:
@@ -2011,6 +2223,108 @@ class CareerLinkApplierService:
     # ------------------------------------------------------------------
     # Public Flow 1: Inspect Career URL
     # ------------------------------------------------------------------
+    async def _finalize_inspect_from_page(
+        self,
+        db: AsyncSession,
+        page: Page,
+        user: User,
+        profile: UserProfile,
+        url: str,
+        domain: str,
+        portal_type: str,
+        auth_handled: bool,
+        logs: List[Dict[str, Any]],
+        default_pwd_info: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        now_iso = lambda: datetime.now(timezone.utc).isoformat()
+        page, scope, selected_role_title = await self._resolve_form_scope(page, url, profile=profile, logs=logs)
+        effective_url = page.url or url
+        if effective_url != url:
+            logs.append({
+                "timestamp": now_iso(),
+                "action": "APPLY_REDIRECT",
+                "details": f"Clicked Apply and navigated to {effective_url}",
+                "status": "info",
+            })
+            domain = _extract_domain(effective_url)
+            portal_type = application_runner.detect_portal_type(effective_url)
+
+        meta, raw_fields = await self._extract_job_metadata_and_fields(
+            scope, page, effective_url, selected_role_title=selected_role_title
+        )
+        logs.append({
+            "timestamp": now_iso(),
+            "action": "FORM_INSPECTED",
+            "details": f"Discovered {len(raw_fields)} form controls for '{meta['job_title']}' at '{meta['company_name']}'.",
+            "status": "success",
+        })
+
+        ats_res = ats_checker_service.evaluate_resume_for_job(
+            profile=profile,
+            job_title=meta["job_title"],
+            job_company=meta["company_name"],
+            job_description=meta["jd_text"],
+        )
+
+        cover_letter = await self.generate_cover_letter(
+            user=user,
+            profile=profile,
+            job_title=meta["job_title"],
+            company_name=meta["company_name"],
+            job_description=meta["jd_text"],
+        )
+
+        norm = job_normalizer.normalize_job_dict({
+            "title": meta["job_title"],
+            "company_name": meta["company_name"],
+            "location": meta["location"],
+            "description_raw": meta["jd_text"],
+            "description_cleaned": meta["jd_text"][:3500],
+            "application_url": url,
+            "source": portal_type,
+        }, source=portal_type)
+        job_rec = (
+            await db.execute(select(JobPosting).where(JobPosting.fingerprint == norm["fingerprint"]))
+        ).scalars().first()
+        if not job_rec:
+            job_rec = JobPosting(**norm)
+            db.add(job_rec)
+            await db.commit()
+            await db.refresh(job_rec)
+
+        primary_doc = (
+            await db.execute(select(ResumeDocument).where(ResumeDocument.profile_id == profile.id))
+        ).scalars().first()
+        resume_text = (primary_doc.extracted_text or "") if primary_doc else ""
+
+        mapped_fields = self._map_fields_to_profile(
+            raw_fields, user, profile, job_rec, cover_letter, resume_text=resume_text
+        )
+        shot = await self._take_screenshot(page, user.id, "inspect")
+        saved_cred_after = await self.get_portal_credential(db, user.id, domain)
+
+        return {
+            "status": "ready",
+            "url": effective_url or url,
+            "original_url": url,
+            "domain": domain,
+            "portal_type": portal_type,
+            "job_id": job_rec.id,
+            "job_title": meta["job_title"],
+            "company_name": meta["company_name"],
+            "location": meta["location"],
+            "jd_snippet": meta["jd_text"][:1800],
+            "ats_check": ats_res,
+            "recommended_resume_type": "tailored" if ats_res.get("needs_tailoring") else "original",
+            "cover_letter": cover_letter,
+            "fields": mapped_fields,
+            "has_saved_credentials": bool(saved_cred_after) or auth_handled,
+            "saved_email": saved_cred_after["email"] if saved_cred_after else user.email,
+            "imap_configured": default_pwd_info.get("imap_configured", False),
+            "screenshot_filename": shot,
+            "logs": logs,
+        }
+
     async def inspect_career_link(
         self,
         db: AsyncSession,
@@ -2032,77 +2346,164 @@ class CareerLinkApplierService:
 
         logs.append({"timestamp": now_iso(), "action": "NAVIGATE", "details": f"Opening {url} in headless Chromium...", "status": "info"})
 
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
-            ctx_kwargs: Dict[str, Any] = {"user_agent": BROWSER_UA, "viewport": {"width": 1280, "height": 900}}
-            if os.path.exists(state_path):
-                ctx_kwargs["storage_state"] = state_path
-            context = await browser.new_context(**ctx_kwargs)
-            page = await context.new_page()
+        p = await async_playwright().start()
+        browser = await p.chromium.launch(headless=True)
+        ctx_kwargs: Dict[str, Any] = {"user_agent": BROWSER_UA, "viewport": {"width": 1280, "height": 900}}
+        if os.path.exists(state_path):
+            ctx_kwargs["storage_state"] = state_path
+        context = await browser.new_context(**ctx_kwargs)
+        page = await context.new_page()
+        handed_off = False
 
-            try:
-                await page.goto(url, timeout=30000, wait_until="domcontentloaded")
-                await page.wait_for_timeout(2000)
+        async def _handoff_otp_inspect(otp_prompt_msg: str, target_url: str, curr_domain: str, auth_mode: Optional[str] = None) -> Dict[str, Any]:
+            nonlocal handed_off
+            shot = await self._take_screenshot(page, user.id, "otp_wall")
+            hitl_id = f"otp_{user.id[:8]}_{uuid.uuid4().hex[:10]}"
+            user_id_val = user.id
 
-                # Check anti-bot / CAPTCHA wall
-                challenge = await self._detect_blocking_challenge(page)
-                if challenge:
-                    shot = await self._take_screenshot(page, user.id, "challenge")
-                    logs.append({"timestamp": now_iso(), "action": "CHALLENGE_DETECTED", "details": challenge, "status": "warning"})
-                    return {
-                        "status": "blocked_by_challenge",
-                        "message": challenge,
-                        "url": url,
-                        "domain": domain,
-                        "portal_type": portal_type,
-                        "screenshot_filename": shot,
-                        "logs": logs,
-                        "fields": [],
-                    }
-
-                # Check OTP wall first (if returning from OTP session state)
-                otp_ok, otp_msg = await self._resolve_otp_if_needed(db, context, page, user, domain, otp_code, logs)
-                if not otp_ok:
-                    shot = await self._take_screenshot(page, user.id, "otp_wall")
+            async def _on_otp_code(code: str) -> Dict[str, Any]:
+                ok = await self._try_submit_otp(page, code)
+                if not ok or await self._detect_otp_wall(page):
+                    retry_shot = await self._take_screenshot(page, user_id_val, "otp_wall")
                     return {
                         "status": "otp_required",
-                        "message": (otp_msg or "").replace("__OTP_REQUIRED__:", ""),
+                        "challenge_type": "otp",
+                        "challenge_session_id": hitl_id,
+                        "url": page.url or target_url,
+                        "domain": curr_domain,
+                        "message": "OTP code was not accepted or an additional code is needed. Please enter the code and try again.",
+                        "screenshot_filename": retry_shot,
+                    }
+                await context.storage_state(path=_state_file_path(user_id_val, curr_domain))
+                logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "OTP_VERIFIED", "details": f"OTP verified via live handoff on {curr_domain}.", "status": "success"})
+                async with AsyncSessionLocal() as bg_db:
+                    bg_user = await bg_db.get(User, user_id_val)
+                    bg_profile = (
+                        await bg_db.execute(
+                            select(UserProfile)
+                            .where(UserProfile.user_id == user_id_val)
+                            .options(
+                                selectinload(UserProfile.skills),
+                                selectinload(UserProfile.experiences),
+                                selectinload(UserProfile.educations),
+                                selectinload(UserProfile.certifications),
+                            )
+                        )
+                    ).scalars().first()
+                    return await self._finalize_inspect_from_page(
+                        bg_db, page, bg_user, bg_profile,
+                        page.url or target_url, curr_domain,
+                        application_runner.detect_portal_type(page.url or target_url),
+                        True, logs, default_pwd_info,
+                    )
+
+            await self._launch_hitl_session(hitl_id, user.id, p, browser, _on_otp_code)
+            handed_off = True
+            return {
+                "status": "otp_required",
+                "challenge_type": "otp",
+                "challenge_session_id": hitl_id,
+                "expires_in_seconds": HITL_TIMEOUT_SECONDS,
+                "auth_mode": auth_mode,
+                "message": otp_prompt_msg,
+                "url": target_url,
+                "domain": curr_domain,
+                "portal_type": portal_type,
+                "imap_configured": default_pwd_info.get("imap_configured", False),
+                "has_default_password": default_pwd_info.get("has_default_password", False),
+                "has_saved_credentials": bool(saved_cred),
+                "saved_email": saved_cred["email"] if saved_cred else user.email,
+                "screenshot_filename": shot,
+                "logs": logs,
+                "fields": [],
+            }
+
+        try:
+            await page.goto(url, timeout=30000, wait_until="domcontentloaded")
+            await page.wait_for_timeout(2000)
+
+            challenge = await self._detect_blocking_challenge(page)
+            if challenge:
+                shot = await self._take_screenshot(page, user.id, "challenge")
+                logs.append({"timestamp": now_iso(), "action": "CHALLENGE_DETECTED", "details": challenge, "status": "warning"})
+                return {
+                    "status": "blocked_by_challenge",
+                    "message": challenge,
+                    "url": url,
+                    "domain": domain,
+                    "portal_type": portal_type,
+                    "screenshot_filename": shot,
+                    "logs": logs,
+                    "fields": [],
+                }
+
+            otp_ok, otp_msg = await self._resolve_otp_if_needed(db, context, page, user, domain, otp_code, logs)
+            if not otp_ok:
+                return await _handoff_otp_inspect((otp_msg or "").replace("__OTP_REQUIRED__:", ""), url, domain)
+
+            auth_info = await self._detect_auth_wall(page)
+            auth_handled = False
+            if auth_info.get("has_auth_wall"):
+                logs.append({"timestamp": now_iso(), "action": "AUTH_WALL_DETECTED", "details": f"Portal {domain} shows a {auth_info.get('mode')} form.", "status": "info"})
+                ok, block_msg, used_default = await self._handle_auth_wall(
+                    db=db,
+                    context=context,
+                    page=page,
+                    user=user,
+                    profile=profile,
+                    domain=domain,
+                    portal_email=portal_email,
+                    portal_password=portal_password,
+                    auto_create_account=auto_create_account,
+                    otp_code=otp_code,
+                    logs=logs,
+                )
+                if not ok:
+                    is_otp = bool(block_msg and block_msg.startswith("__OTP_REQUIRED__:"))
+                    clean_msg = (block_msg or "").replace("__OTP_REQUIRED__:", "")
+                    if is_otp:
+                        return await _handoff_otp_inspect(clean_msg, url, domain, auth_mode=auth_info.get("mode"))
+                    shot = await self._take_screenshot(page, user.id, "auth_wall")
+                    return {
+                        "status": "auth_required",
+                        "auth_mode": auth_info.get("mode"),
+                        "message": clean_msg,
                         "url": url,
                         "domain": domain,
                         "portal_type": portal_type,
                         "imap_configured": default_pwd_info.get("imap_configured", False),
-                        "has_default_password": default_pwd_info.get("has_default_password", False),
+                        "has_saved_credentials": bool(saved_cred) or used_default,
+                        "saved_email": saved_cred["email"] if saved_cred else user.email,
                         "screenshot_filename": shot,
                         "logs": logs,
                         "fields": [],
                     }
+                auth_handled = True
 
-                # Check login / registration wall
-                auth_info = await self._detect_auth_wall(page)
-                auth_handled = False
-                if auth_info.get("has_auth_wall"):
-                    logs.append({"timestamp": now_iso(), "action": "AUTH_WALL_DETECTED", "details": f"Portal {domain} shows a {auth_info.get('mode')} form.", "status": "info"})
+            # Pre-check if Apply button leads to an auth/OTP wall before finalizing
+            page, scope, selected_role_title = await self._resolve_form_scope(page, url, profile=profile, logs=logs)
+            effective_url = page.url or url
+            if effective_url != url:
+                domain = _extract_domain(effective_url)
+                portal_type = application_runner.detect_portal_type(effective_url)
+                post_click_auth = await self._detect_auth_wall(page)
+                if post_click_auth.get("has_auth_wall") and not auth_handled:
                     ok, block_msg, used_default = await self._handle_auth_wall(
-                        db=db,
-                        context=context,
-                        page=page,
-                        user=user,
-                        profile=profile,
-                        domain=domain,
-                        portal_email=portal_email,
-                        portal_password=portal_password,
-                        auto_create_account=auto_create_account,
-                        otp_code=otp_code,
-                        logs=logs,
+                        db=db, context=context, page=page, user=user, profile=profile, domain=domain,
+                        portal_email=portal_email, portal_password=portal_password,
+                        auto_create_account=auto_create_account, otp_code=otp_code, logs=logs,
                     )
                     if not ok:
                         is_otp = bool(block_msg and block_msg.startswith("__OTP_REQUIRED__:"))
-                        shot = await self._take_screenshot(page, user.id, "otp_wall" if is_otp else "auth_wall")
+                        clean_msg = (block_msg or "").replace("__OTP_REQUIRED__:", "")
+                        if is_otp:
+                            return await _handoff_otp_inspect(clean_msg, effective_url, domain, auth_mode=post_click_auth.get("mode"))
+                        shot = await self._take_screenshot(page, user.id, "auth_wall")
                         return {
-                            "status": "otp_required" if is_otp else "auth_required",
-                            "auth_mode": auth_info.get("mode"),
-                            "message": (block_msg or "").replace("__OTP_REQUIRED__:", ""),
-                            "url": url,
+                            "status": "auth_required",
+                            "auth_mode": post_click_auth.get("mode"),
+                            "message": clean_msg,
+                            "url": effective_url,
                             "domain": domain,
                             "portal_type": portal_type,
                             "imap_configured": default_pwd_info.get("imap_configured", False),
@@ -2112,126 +2513,20 @@ class CareerLinkApplierService:
                             "logs": logs,
                             "fields": [],
                         }
-                    auth_handled = True
 
-                # Resolve form iframe or click Apply button / open matching job card (may redirect or open modal/tab)
-                page, scope, selected_role_title = await self._resolve_form_scope(page, url, profile=profile, logs=logs)
-                effective_url = page.url or url
-                if effective_url != url:
-                    logs.append({
-                        "timestamp": now_iso(),
-                        "action": "APPLY_REDIRECT",
-                        "details": f"Clicked Apply and navigated to {effective_url}",
-                        "status": "info",
-                    })
-                    domain = _extract_domain(effective_url)
-                    portal_type = application_runner.detect_portal_type(effective_url)
-
-                    # Re-check if clicking Apply landed on an auth / OTP wall
-                    post_click_auth = await self._detect_auth_wall(page)
-                    if post_click_auth.get("has_auth_wall") and not auth_handled:
-                        ok, block_msg, used_default = await self._handle_auth_wall(
-                            db=db, context=context, page=page, user=user, profile=profile, domain=domain,
-                            portal_email=portal_email, portal_password=portal_password,
-                            auto_create_account=auto_create_account, otp_code=otp_code, logs=logs,
-                        )
-                        if not ok:
-                            is_otp = bool(block_msg and block_msg.startswith("__OTP_REQUIRED__:"))
-                            shot = await self._take_screenshot(page, user.id, "otp_wall" if is_otp else "auth_wall")
-                            return {
-                                "status": "otp_required" if is_otp else "auth_required",
-                                "auth_mode": post_click_auth.get("mode"),
-                                "message": (block_msg or "").replace("__OTP_REQUIRED__:", ""),
-                                "url": effective_url,
-                                "domain": domain,
-                                "portal_type": portal_type,
-                                "imap_configured": default_pwd_info.get("imap_configured", False),
-                                "has_saved_credentials": bool(saved_cred) or used_default,
-                                "saved_email": saved_cred["email"] if saved_cred else user.email,
-                                "screenshot_filename": shot,
-                                "logs": logs,
-                                "fields": [],
-                            }
-                        page, scope, selected_role_title = await self._resolve_form_scope(page, effective_url, profile=profile, logs=logs)
-
-                meta, raw_fields = await self._extract_job_metadata_and_fields(scope, page, effective_url, selected_role_title=selected_role_title)
-                logs.append({
-                    "timestamp": now_iso(),
-                    "action": "FORM_INSPECTED",
-                    "details": f"Discovered {len(raw_fields)} form controls for '{meta['job_title']}' at '{meta['company_name']}'.",
-                    "status": "success",
-                })
-
-                # Run 85% ATS Score check against extracted JD
-                ats_res = ats_checker_service.evaluate_resume_for_job(
-                    profile=profile,
-                    job_title=meta["job_title"],
-                    job_company=meta["company_name"],
-                    job_description=meta["jd_text"],
-                )
-
-                # Generate tailored Cover Letter
-                cover_letter = await self.generate_cover_letter(
-                    user=user,
-                    profile=profile,
-                    job_title=meta["job_title"],
-                    company_name=meta["company_name"],
-                    job_description=meta["jd_text"],
-                )
-
-                # Upsert JobPosting so ATS Optimizer / Application Modal can link directly
-                norm = job_normalizer.normalize_job_dict({
-                    "title": meta["job_title"],
-                    "company_name": meta["company_name"],
-                    "location": meta["location"],
-                    "description_raw": meta["jd_text"],
-                    "description_cleaned": meta["jd_text"][:3500],
-                    "application_url": url,
-                    "source": portal_type,
-                }, source=portal_type)
-                job_rec = (
-                    await db.execute(select(JobPosting).where(JobPosting.fingerprint == norm["fingerprint"]))
-                ).scalars().first()
-                if not job_rec:
-                    job_rec = JobPosting(**norm)
-                    db.add(job_rec)
-                    await db.commit()
-                    await db.refresh(job_rec)
-
-                primary_doc = (
-                    await db.execute(select(ResumeDocument).where(ResumeDocument.profile_id == profile.id))
-                ).scalars().first()
-                resume_text = (primary_doc.extracted_text or "") if primary_doc else ""
-
-                mapped_fields = self._map_fields_to_profile(
-                    raw_fields, user, profile, job_rec, cover_letter, resume_text=resume_text
-                )
-                shot = await self._take_screenshot(page, user.id, "inspect")
-                saved_cred_after = await self.get_portal_credential(db, user.id, domain)
-
-                return {
-                    "status": "ready",
-                    "url": effective_url or url,
-                    "original_url": url,
-                    "domain": domain,
-                    "portal_type": portal_type,
-                    "job_id": job_rec.id,
-                    "job_title": meta["job_title"],
-                    "company_name": meta["company_name"],
-                    "location": meta["location"],
-                    "jd_snippet": meta["jd_text"][:1800],
-                    "ats_check": ats_res,
-                    "recommended_resume_type": "tailored" if ats_res.get("needs_tailoring") else "original",
-                    "cover_letter": cover_letter,
-                    "fields": mapped_fields,
-                    "has_saved_credentials": bool(saved_cred_after) or auth_handled,
-                    "saved_email": saved_cred_after["email"] if saved_cred_after else user.email,
-                    "imap_configured": default_pwd_info.get("imap_configured", False),
-                    "screenshot_filename": shot,
-                    "logs": logs,
-                }
-            finally:
-                await browser.close()
+            return await self._finalize_inspect_from_page(
+                db, page, user, profile, url, domain, portal_type, auth_handled, logs, default_pwd_info
+            )
+        finally:
+            if not handed_off:
+                try:
+                    await browser.close()
+                except Exception:
+                    pass
+                try:
+                    await p.stop()
+                except Exception:
+                    pass
 
     # ------------------------------------------------------------------
     # Public Flow 2: Fill All Form Controls & Submit (or Dry Run)
@@ -2351,65 +2646,511 @@ class CareerLinkApplierService:
         shot = None
         used_default_password = False
         portal_account_email = portal_email or user.email
+        tailored_resume_id = tailored_resume.id if tailored_resume else None
+        job_rec_id = job_rec.id
+        job_title_str = job_rec.title
+        company_name_str = job_rec.company_name
+        user_id_str = user.id
+        imap_cfg = default_pwd_info.get("imap_configured", False)
 
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
-            ctx_kwargs: Dict[str, Any] = {"user_agent": BROWSER_UA, "viewport": {"width": 1280, "height": 900}}
-            if os.path.exists(state_path):
-                ctx_kwargs["storage_state"] = state_path
-            context = await browser.new_context(**ctx_kwargs)
-            page = await context.new_page()
+        p = await async_playwright().start()
+        browser = await p.chromium.launch(headless=True)
+        ctx_kwargs: Dict[str, Any] = {"user_agent": BROWSER_UA, "viewport": {"width": 1280, "height": 900}}
+        if os.path.exists(state_path):
+            ctx_kwargs["storage_state"] = state_path
+        context = await browser.new_context(**ctx_kwargs)
+        page = await context.new_page()
+        handed_off = False
+        scope: Page | Frame = page
 
-            try:
-                await page.goto(url, timeout=30000, wait_until="domcontentloaded")
-                await page.wait_for_timeout(2000)
+        async def _complete_live_submit(
+            active_db: AsyncSession,
+            active_user: User,
+            active_job: JobPosting,
+            filled_count_val: int,
+            curr_domain: str,
+        ) -> Tuple[str, str, str, Optional[str]]:
+            s_status = "Ready_For_Approval"
+            a_status = "pending_review"
+            msg_out = ""
+            final_shot = None
 
-                challenge = await self._detect_blocking_challenge(page)
-                if challenge:
-                    shot = await self._take_screenshot(page, user.id, "blocked")
-                    logs.append({"timestamp": now_iso(), "action": "CHALLENGE_DETECTED", "details": challenge, "status": "warning"})
-                    outcome_message = challenge
+            submitted_click = await self._click_matching_button(
+                scope,
+                ["submit application", "submit", "send application", "complete application", "apply now", "apply"],
+            )
+            if not submitted_click and scope != page:
+                submitted_click = await self._click_matching_button(
+                    page,
+                    ["submit application", "submit", "send application", "apply"],
+                )
+
+            if submitted_click:
+                await page.wait_for_timeout(3500)
+                final_shot = await self._take_screenshot(page, active_user.id, "submitted")
+                page_text = (await page.inner_text("body")).lower()
+                if any(k in page_text for k in [
+                    "thank you", "application has been received", "application received",
+                    "successfully submitted", "we have received your application", "thanks for applying"
+                ]):
+                    s_status = "Applied"
+                    a_status = "approved"
+                    msg_out = f"Live application submitted and confirmed by {active_job.company_name} ({curr_domain})!"
+                    logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "APPLICATION_CONFIRMED", "details": msg_out, "status": "success"})
                 else:
-                    otp_ok, otp_msg = await self._resolve_otp_if_needed(db, context, page, user, domain, otp_code, logs)
-                    if not otp_ok:
-                        shot = await self._take_screenshot(page, user.id, "otp_wall")
-                        clean_otp_msg = (otp_msg or "").replace("__OTP_REQUIRED__:", "")
+                    post_submit_challenge = await self._detect_blocking_challenge(page)
+                    if post_submit_challenge:
+                        msg_out = f"Form filled ({filled_count_val} fields), paused at verification check: {post_submit_challenge}"
+                        logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "VERIFICATION_REQUIRED", "details": msg_out, "status": "warning"})
+                    else:
+                        msg_out = (
+                            f"Filled {filled_count_val} fields and clicked Submit on {curr_domain}. "
+                            f"Please check the verification screenshot and audit DOCX to confirm submission."
+                        )
+                        logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "SUBMIT_CLICKED_NEEDS_CHECK", "details": msg_out, "status": "info"})
+            else:
+                final_shot = await self._take_screenshot(page, active_user.id, "no_submit_btn")
+                msg_out = f"Filled {filled_count_val} fields, but no Submit button matched automatically. Check screenshot."
+                logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "SUBMIT_BUTTON_MISSING", "details": msg_out, "status": "warning"})
+            return s_status, a_status, msg_out, final_shot
+
+        async def _fill_and_submit_pipeline(curr_domain: str) -> Optional[Dict[str, Any]]:
+            nonlocal scope, submission_status, approval_status, outcome_message, shot, handed_off
+            filled_count = 0
+
+            for f in fields:
+                selector = f.get("selector", "")
+                ftype = f.get("type", "text")
+                val = f.get("value", "")
+                lbl = f.get("label", "")
+
+                if f.get("source") == "cover_letter" and cover_letter:
+                    val = cover_letter
+
+                ctrl_type = "dropdown" if f.get("role") == "combobox" or f.get("tag") == "select" else ftype
+                display_val = str(val or "")
+
+                if not selector:
+                    field_results.append({
+                        "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),
+                        "value_filled": display_val, "fill_status": "SKIPPED (no selector)",
+                    })
+                    continue
+
+                try:
+                    loc: Locator = scope.locator(selector).first
+                    if await loc.count() == 0 and f.get("placeholder"):
+                        loc = scope.get_by_placeholder(str(f["placeholder"])).first
+                    if ftype == "file":
+                        if f.get("source") != "optional_file" and resume_pdf_path and os.path.exists(resume_pdf_path):
+                            await loc.set_input_files(resume_pdf_path, timeout=5000)
+                            filled_count += 1
+                            pdf_name = os.path.basename(resume_pdf_path)
+                            logs.append({"timestamp": now_iso(), "action": "FILE_UPLOADED", "details": f"Uploaded PDF ({pdf_name}) to '{lbl}'", "status": "success"})
+                            field_results.append({
+                                "label": lbl, "control_type": "file", "source": f.get("source", "resume_pdf"),
+                                "value_filled": pdf_name, "fill_status": "UPLOADED",
+                            })
+                        else:
+                            field_results.append({
+                                "label": lbl, "control_type": "file", "source": f.get("source", "optional_file"),
+                                "value_filled": "(optional file skipped)", "fill_status": "SKIPPED",
+                            })
+                    elif ftype == "checkbox":
+                        should_check = str(val).lower() in ["true", "yes", "1", "checked"]
+                        is_checked = await loc.is_checked(timeout=3000)
+                        if should_check and not is_checked:
+                            await loc.check(force=True, timeout=3000)
+                        elif not should_check and is_checked:
+                            await loc.uncheck(force=True, timeout=3000)
+                        filled_count += 1
+                        field_results.append({
+                            "label": lbl, "control_type": "checkbox", "source": f.get("source", "checkbox"),
+                            "value_filled": "Checked" if should_check else "Unchecked", "fill_status": "CHECKED" if should_check else "UNCHECKED",
+                        })
+                    elif ftype == "radio":
+                        if str(val).lower() in ["true", "yes", "1"]:
+                            await loc.check(force=True, timeout=3000)
+                            filled_count += 1
+                            field_results.append({
+                                "label": lbl, "control_type": "radio", "source": f.get("source", "profile"),
+                                "value_filled": "Selected", "fill_status": "SELECTED",
+                            })
+                        else:
+                            field_results.append({
+                                "label": lbl, "control_type": "radio", "source": f.get("source", "profile"),
+                                "value_filled": "(not selected)", "fill_status": "SKIPPED",
+                            })
+                    elif f.get("tag") == "select":
+                        if str(val).strip():
+                            try:
+                                await loc.select_option(value=str(val), force=True, timeout=3000)
+                            except Exception:
+                                await loc.select_option(label=str(val), force=True, timeout=3000)
+                            try:
+                                await loc.evaluate(
+                                    "el => { el.dispatchEvent(new Event('change', { bubbles: true })); if (window.jQuery) { try { window.jQuery(el).trigger('change'); } catch(e){} } }"
+                                )
+                            except Exception:
+                                pass
+                            filled_count += 1
+                            field_results.append({
+                                "label": lbl, "control_type": "select", "source": f.get("source", "profile"),
+                                "value_filled": display_val, "fill_status": "SELECTED",
+                            })
+                        else:
+                            field_results.append({
+                                "label": lbl, "control_type": "select", "source": f.get("source", "profile"),
+                                "value_filled": "", "fill_status": "SKIPPED (empty)",
+                            })
+                    elif f.get("role") == "combobox":
+                        if str(val).strip():
+                            await loc.click(timeout=3000)
+                            await loc.fill(str(val), timeout=3000)
+                            await page.wait_for_timeout(400)
+                            await loc.press("Enter", timeout=3000)
+                            filled_count += 1
+                            field_results.append({
+                                "label": lbl, "control_type": "dropdown", "source": f.get("source", "profile"),
+                                "value_filled": display_val, "fill_status": "SELECTED",
+                            })
+                        else:
+                            field_results.append({
+                                "label": lbl, "control_type": "dropdown", "source": f.get("source", "profile"),
+                                "value_filled": "", "fill_status": "SKIPPED (empty)",
+                            })
+                    else:
+                        if str(val).strip():
+                            await loc.fill(str(val), timeout=3000)
+                            filled_count += 1
+                            field_results.append({
+                                "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),
+                                "value_filled": display_val, "fill_status": "FILLED",
+                            })
+                        else:
+                            field_results.append({
+                                "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),
+                                "value_filled": "", "fill_status": "SKIPPED (empty)",
+                            })
+                except Exception as field_err:
+                    logger.debug(f"Could not fill field '{lbl}' ({selector}): {field_err}")
+                    field_results.append({
+                        "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),
+                        "value_filled": display_val, "fill_status": f"FAILED ({str(field_err)[:60]})",
+                    })
+
+            logs.append({
+                "timestamp": now_iso(),
+                "action": "FORM_FILLED",
+                "details": f"Populated {filled_count} form fields on {curr_domain}.",
+                "status": "success",
+            })
+
+            if dry_run:
+                shot = await self._take_screenshot(page, user.id, "dry_run")
+                outcome_message = f"Dry-run completed: filled {filled_count} fields cleanly. Ready for live submit."
+                logs.append({"timestamp": now_iso(), "action": "DRY_RUN_COMPLETE", "details": outcome_message, "status": "success"})
+                return None
+
+            # Option A HITL: Check if portal has a visual image/text CAPTCHA box right before Submit
+            captcha_info = await self._detect_form_captcha_info(scope, page, user.id)
+            if captcha_info:
+                form_shot = await self._take_screenshot(page, user.id, "pre_submit_captcha")
+                hitl_id = f"cap_{user_id_str[:8]}_{uuid.uuid4().hex[:10]}"
+                logs.append({
+                    "timestamp": now_iso(),
+                    "action": "CAPTCHA_HANDOFF_PAUSED",
+                    "details": f"Filled {filled_count} fields on {curr_domain}. Holding live session {hitl_id} (180s) for user CAPTCHA entry.",
+                    "status": "info",
+                })
+
+                async def _on_captcha_code(user_captcha_text: str) -> Dict[str, Any]:
+                    c_sel = captcha_info["selector"]
+                    try:
+                        c_loc = scope.locator(c_sel).first
+                        await c_loc.fill(user_captcha_text, timeout=3000)
+                    except Exception as fill_err:
+                        return {"status": "error", "message": f"Could not type CAPTCHA into live page: {str(fill_err)[:150]}"}
+
+                    # Update existing skipped Captcha row in field_results cleanly
+                    updated_row = False
+                    for row in field_results:
+                        if row.get("source") == "captcha_manual" or "captcha" in (row.get("label") or "").lower():
+                            row["value_filled"] = user_captcha_text
+                            row["fill_status"] = "FILLED"
+                            updated_row = True
+                            break
+                    if not updated_row:
+                        field_results.append({
+                            "label": captcha_info.get("label", "Captcha"),
+                            "control_type": "text",
+                            "source": "captcha_manual",
+                            "value_filled": user_captcha_text,
+                            "fill_status": "FILLED",
+                        })
+
+                    logs.append({
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "action": "CAPTCHA_USER_ENTERED",
+                        "details": f"Entered user-supplied CAPTCHA characters into live session on {curr_domain}.",
+                        "status": "info",
+                    })
+
+                    async with AsyncSessionLocal() as bg_db:
+                        bg_user = await bg_db.get(User, user_id_str)
+                        bg_job = await bg_db.get(JobPosting, job_rec_id)
+                        s_st, a_st, out_msg, fin_shot = await _complete_live_submit(
+                            bg_db, bg_user, bg_job, filled_count + 1, curr_domain
+                        )
+
+                        # Detect explicit "Invalid captcha" retry message while portal stays on form
+                        body_low = (await page.inner_text("body")).lower()
+                        if s_st != "Applied" and any(k in body_low for k in ["invalid captcha", "incorrect captcha", "wrong captcha", "captcha does not match", "captcha expired"]):
+                            retry_cap = await self._detect_form_captcha_info(scope, page, user_id_str)
+                            retry_form_shot = await self._take_screenshot(page, user_id_str, "captcha_retry")
+                            logs.append({
+                                "timestamp": datetime.now(timezone.utc).isoformat(),
+                                "action": "CAPTCHA_RETRY_NEEDED",
+                                "details": "Portal indicated CAPTCHA mismatch — refreshed CAPTCHA image ready.",
+                                "status": "warning",
+                            })
+                            return {
+                                "status": "captcha_required",
+                                "pipeline_stage": "CAPTCHA_Required",
+                                "challenge_type": "captcha",
+                                "challenge_session_id": hitl_id,
+                                "expires_in_seconds": HITL_TIMEOUT_SECONDS,
+                                "company_name": company_name_str,
+                                "job_title": job_title_str,
+                                "resume_used": resume_label,
+                                "message": "Portal reported the CAPTCHA did not match. Please enter the refreshed CAPTCHA image characters below:",
+                                "screenshot_filename": retry_form_shot,
+                                "captcha_image_filename": retry_cap.get("captcha_image_filename") if retry_cap else retry_form_shot,
+                                "field_results": field_results,
+                                "logs": logs,
+                            }
+
+                        audit_doc_name_bg = self.generate_fill_audit_docx(
+                            user=bg_user,
+                            job_title=bg_job.title,
+                            company_name=bg_job.company_name,
+                            url=url,
+                            portal_type=portal_type,
+                            pipeline_stage=s_st,
+                            outcome_message=out_msg,
+                            resume_label=resume_label,
+                            portal_account_email=portal_account_email,
+                            used_default_password=used_default_password,
+                            field_results=field_results,
+                            cover_letter=cover_letter,
+                            logs=logs,
+                            screenshot_filename=fin_shot,
+                        )
+                        logs.append({
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "action": "AUDIT_DOC_EXPORTED",
+                            "details": f"Generated DOCX audit report ({audit_doc_name_bg}) containing {len(field_results)} field details.",
+                            "status": "success",
+                        })
+                        return await self._persist_application_record(
+                            bg_db, bg_user, bg_job, None, portal_type, qa_summary, logs,
+                            s_st, a_st, out_msg, fin_shot, resume_label,
+                            field_results=field_results, audit_doc_filename=audit_doc_name_bg,
+                            imap_configured=imap_cfg, tailored_resume_id=tailored_resume_id,
+                        )
+
+                await self._launch_hitl_session(hitl_id, user_id_str, p, browser, _on_captcha_code)
+                handed_off = True
+                return {
+                    "status": "captcha_required",
+                    "pipeline_stage": "CAPTCHA_Required",
+                    "challenge_type": "captcha",
+                    "challenge_session_id": hitl_id,
+                    "expires_in_seconds": HITL_TIMEOUT_SECONDS,
+                    "company_name": company_name_str,
+                    "job_title": job_title_str,
+                    "resume_used": resume_label,
+                    "message": (
+                        f"Populated {filled_count} form fields on {curr_domain}. "
+                        f"Enter the characters shown in the CAPTCHA image within 3 minutes to complete live submission."
+                    ),
+                    "screenshot_filename": form_shot,
+                    "captcha_image_filename": captcha_info.get("captcha_image_filename") or form_shot,
+                    "field_results": field_results,
+                    "logs": logs,
+                }
+
+            # Check interactive iframe challenges (reCAPTCHA / Turnstile / Cloudflare)
+            post_fill_challenge = await self._detect_blocking_challenge(page, include_form_captcha=False)
+            if post_fill_challenge:
+                shot = await self._take_screenshot(page, user.id, "pre_submit_challenge")
+                outcome_message = post_fill_challenge
+                logs.append({"timestamp": now_iso(), "action": "CHALLENGE_STOP", "details": post_fill_challenge, "status": "warning"})
+                return None
+
+            submission_status, approval_status, outcome_message, shot = await _complete_live_submit(
+                db, user, job_rec, filled_count, curr_domain
+            )
+            return None
+
+        async def _handoff_otp_submit(otp_prompt_msg: str, target_url: str, curr_domain: str) -> Dict[str, Any]:
+            nonlocal handed_off, scope, domain, submission_status, approval_status, outcome_message, shot
+            otp_shot = await self._take_screenshot(page, user.id, "otp_wall")
+            hitl_id = f"sotp_{user_id_str[:8]}_{uuid.uuid4().hex[:10]}"
+
+            async def _on_otp_submit_code(code: str) -> Dict[str, Any]:
+                nonlocal scope, domain
+                ok = await self._try_submit_otp(page, code)
+                if not ok or await self._detect_otp_wall(page):
+                    retry_shot = await self._take_screenshot(page, user_id_str, "otp_wall")
+                    return {
+                        "status": "otp_required",
+                        "challenge_type": "otp",
+                        "challenge_session_id": hitl_id,
+                        "url": page.url or target_url,
+                        "domain": curr_domain,
+                        "company_name": company_name_str,
+                        "job_title": job_title_str,
+                        "message": "OTP code was not accepted. Please verify the code from your email and try again.",
+                        "screenshot_filename": retry_shot,
+                    }
+                await context.storage_state(path=_state_file_path(user_id_str, curr_domain))
+                logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "OTP_VERIFIED", "details": f"OTP verified in live submit session on {curr_domain}.", "status": "success"})
+                async with AsyncSessionLocal() as bg_db:
+                    bg_user = await bg_db.get(User, user_id_str)
+                    bg_profile = (
+                        await bg_db.execute(
+                            select(UserProfile)
+                            .where(UserProfile.user_id == user_id_str)
+                            .options(
+                                selectinload(UserProfile.skills),
+                                selectinload(UserProfile.experiences),
+                                selectinload(UserProfile.educations),
+                                selectinload(UserProfile.certifications),
+                            )
+                        )
+                    ).scalars().first()
+                    bg_job = await bg_db.get(JobPosting, job_rec_id)
+                    page_out, scope_out, _ = await self._resolve_form_scope(
+                        page, page.url or target_url, profile=bg_profile, preferred_role_title=job_title_str, logs=logs
+                    )
+                    scope = scope_out
+                    eff = page_out.url or target_url
+                    curr_d = _extract_domain(eff)
+                    domain = curr_d
+
+                    # Note: if Captcha also appears on the unlocked form, return captcha_required directly!
+                    early_resp = await _fill_and_submit_pipeline(curr_d)
+                    if early_resp:
+                        return early_resp
+
+                    audit_doc_bg = self.generate_fill_audit_docx(
+                        user=bg_user, job_title=bg_job.title, company_name=bg_job.company_name,
+                        url=eff, portal_type=portal_type, pipeline_stage=submission_status,
+                        outcome_message=outcome_message, resume_label=resume_label,
+                        portal_account_email=portal_account_email, used_default_password=used_default_password,
+                        field_results=field_results, cover_letter=cover_letter, logs=logs, screenshot_filename=shot,
+                    )
+                    return await self._persist_application_record(
+                        bg_db, bg_user, bg_job, None, portal_type, qa_summary, logs,
+                        submission_status, approval_status, outcome_message, shot, resume_label,
+                        field_results=field_results, audit_doc_filename=audit_doc_bg,
+                        imap_configured=imap_cfg, tailored_resume_id=tailored_resume_id,
+                    )
+
+            await self._launch_hitl_session(hitl_id, user_id_str, p, browser, _on_otp_submit_code)
+            handed_off = True
+            return {
+                "status": "otp_required",
+                "pipeline_stage": "OTP_Required",
+                "challenge_type": "otp",
+                "challenge_session_id": hitl_id,
+                "expires_in_seconds": HITL_TIMEOUT_SECONDS,
+                "url": target_url,
+                "domain": curr_domain,
+                "company_name": company_name_str,
+                "job_title": job_title_str,
+                "resume_used": resume_label,
+                "message": otp_prompt_msg,
+                "screenshot_filename": otp_shot,
+                "imap_configured": imap_cfg,
+                "field_results": field_results,
+                "logs": logs,
+            }
+
+        try:
+            await page.goto(url, timeout=30000, wait_until="domcontentloaded")
+            await page.wait_for_timeout(2000)
+
+            challenge = await self._detect_blocking_challenge(page)
+            if challenge:
+                shot = await self._take_screenshot(page, user.id, "blocked")
+                logs.append({"timestamp": now_iso(), "action": "CHALLENGE_DETECTED", "details": challenge, "status": "warning"})
+                outcome_message = challenge
+            else:
+                otp_ok, otp_msg = await self._resolve_otp_if_needed(db, context, page, user, domain, otp_code, logs)
+                if not otp_ok:
+                    return await _handoff_otp_submit((otp_msg or "").replace("__OTP_REQUIRED__:", ""), url, domain)
+
+                auth_info = await self._detect_auth_wall(page)
+                if auth_info.get("has_auth_wall"):
+                    ok, block_msg, used_default_password = await self._handle_auth_wall(
+                        db=db,
+                        context=context,
+                        page=page,
+                        user=user,
+                        profile=profile,
+                        domain=domain,
+                        portal_email=portal_email,
+                        portal_password=portal_password,
+                        auto_create_account=auto_create_account,
+                        otp_code=otp_code,
+                        logs=logs,
+                    )
+                    if not ok:
+                        is_otp = bool(block_msg and block_msg.startswith("__OTP_REQUIRED__:"))
+                        clean_msg = (block_msg or "Authentication required on portal.").replace("__OTP_REQUIRED__:", "")
+                        if is_otp:
+                            return await _handoff_otp_submit(clean_msg, url, domain)
+                        shot = await self._take_screenshot(page, user.id, "auth_blocked")
                         audit_doc_name = self.generate_fill_audit_docx(
                             user=user, job_title=job_rec.title, company_name=job_rec.company_name,
-                            url=url, portal_type=portal_type, pipeline_stage="OTP_Required",
-                            outcome_message=clean_otp_msg, resume_label=resume_label,
+                            url=url, portal_type=portal_type, pipeline_stage="Auth_Required",
+                            outcome_message=clean_msg, resume_label=resume_label,
                             portal_account_email=portal_account_email, used_default_password=used_default_password,
                             field_results=field_results, cover_letter=cover_letter, logs=logs, screenshot_filename=shot,
                         )
                         return await self._persist_application_record(
                             db, user, job_rec, tailored_resume, portal_type, qa_summary, logs,
-                            "Ready_For_Approval", "pending_review", clean_otp_msg, shot, resume_label,
-                            field_results=field_results, audit_doc_filename=audit_doc_name, status_override="otp_required",
+                            "Ready_For_Approval", "pending_review", clean_msg, shot, resume_label,
+                            field_results=field_results, audit_doc_filename=audit_doc_name,
+                            status_override="needs_review",
                             imap_configured=default_pwd_info.get("imap_configured", False),
                         )
 
-                    auth_info = await self._detect_auth_wall(page)
-                    if auth_info.get("has_auth_wall"):
+                preferred_role = (job_rec.title or job_title or "").strip()
+                page, scope, _ = await self._resolve_form_scope(
+                    page, url, profile=profile, preferred_role_title=preferred_role, logs=logs
+                )
+                effective_submit_url = page.url or url
+                if effective_submit_url != url:
+                    domain = _extract_domain(effective_submit_url)
+                    post_click_auth = await self._detect_auth_wall(page)
+                    if post_click_auth.get("has_auth_wall"):
                         ok, block_msg, used_default_password = await self._handle_auth_wall(
-                            db=db,
-                            context=context,
-                            page=page,
-                            user=user,
-                            profile=profile,
-                            domain=domain,
-                            portal_email=portal_email,
-                            portal_password=portal_password,
-                            auto_create_account=auto_create_account,
-                            otp_code=otp_code,
-                            logs=logs,
+                            db=db, context=context, page=page, user=user, profile=profile, domain=domain,
+                            portal_email=portal_email, portal_password=portal_password,
+                            auto_create_account=auto_create_account, otp_code=otp_code, logs=logs,
                         )
                         if not ok:
                             is_otp = bool(block_msg and block_msg.startswith("__OTP_REQUIRED__:"))
                             clean_msg = (block_msg or "Authentication required on portal.").replace("__OTP_REQUIRED__:", "")
-                            shot = await self._take_screenshot(page, user.id, "otp_wall" if is_otp else "auth_blocked")
+                            if is_otp:
+                                return await _handoff_otp_submit(clean_msg, effective_submit_url, domain)
+                            shot = await self._take_screenshot(page, user.id, "auth_blocked")
                             audit_doc_name = self.generate_fill_audit_docx(
                                 user=user, job_title=job_rec.title, company_name=job_rec.company_name,
-                                url=url, portal_type=portal_type, pipeline_stage="OTP_Required" if is_otp else "Auth_Required",
+                                url=effective_submit_url, portal_type=portal_type, pipeline_stage="Auth_Required",
                                 outcome_message=clean_msg, resume_label=resume_label,
                                 portal_account_email=portal_account_email, used_default_password=used_default_password,
                                 field_results=field_results, cover_letter=cover_letter, logs=logs, screenshot_filename=shot,
@@ -2418,226 +3159,26 @@ class CareerLinkApplierService:
                                 db, user, job_rec, tailored_resume, portal_type, qa_summary, logs,
                                 "Ready_For_Approval", "pending_review", clean_msg, shot, resume_label,
                                 field_results=field_results, audit_doc_filename=audit_doc_name,
-                                status_override="otp_required" if is_otp else "needs_review",
+                                status_override="needs_review",
                                 imap_configured=default_pwd_info.get("imap_configured", False),
                             )
-
-                    preferred_role = (job_rec.title or job_title or "").strip()
-                    page, scope, _ = await self._resolve_form_scope(
-                        page, url, profile=profile, preferred_role_title=preferred_role, logs=logs
-                    )
-                    effective_submit_url = page.url or url
-                    if effective_submit_url != url:
-                        domain = _extract_domain(effective_submit_url)
-                        post_click_auth = await self._detect_auth_wall(page)
-                        if post_click_auth.get("has_auth_wall"):
-                            ok, block_msg, used_default_password = await self._handle_auth_wall(
-                                db=db, context=context, page=page, user=user, profile=profile, domain=domain,
-                                portal_email=portal_email, portal_password=portal_password,
-                                auto_create_account=auto_create_account, otp_code=otp_code, logs=logs,
-                            )
-                            if not ok:
-                                is_otp = bool(block_msg and block_msg.startswith("__OTP_REQUIRED__:"))
-                                clean_msg = (block_msg or "Authentication required on portal.").replace("__OTP_REQUIRED__:", "")
-                                shot = await self._take_screenshot(page, user.id, "otp_wall" if is_otp else "auth_blocked")
-                                audit_doc_name = self.generate_fill_audit_docx(
-                                    user=user, job_title=job_rec.title, company_name=job_rec.company_name,
-                                    url=effective_submit_url, portal_type=portal_type, pipeline_stage="OTP_Required" if is_otp else "Auth_Required",
-                                    outcome_message=clean_msg, resume_label=resume_label,
-                                    portal_account_email=portal_account_email, used_default_password=used_default_password,
-                                    field_results=field_results, cover_letter=cover_letter, logs=logs, screenshot_filename=shot,
-                                )
-                                return await self._persist_application_record(
-                                    db, user, job_rec, tailored_resume, portal_type, qa_summary, logs,
-                                    "Ready_For_Approval", "pending_review", clean_msg, shot, resume_label,
-                                    field_results=field_results, audit_doc_filename=audit_doc_name,
-                                    status_override="otp_required" if is_otp else "needs_review",
-                                    imap_configured=default_pwd_info.get("imap_configured", False),
-                                )
-                            page, scope, _ = await self._resolve_form_scope(
-                                page, effective_submit_url, profile=profile, preferred_role_title=preferred_role, logs=logs
-                            )
-                    filled_count = 0
-
-                    for f in fields:
-                        selector = f.get("selector", "")
-                        ftype = f.get("type", "text")
-                        val = f.get("value", "")
-                        lbl = f.get("label", "")
-
-                        if f.get("source") == "cover_letter" and cover_letter:
-                            val = cover_letter
-
-                        ctrl_type = "dropdown" if f.get("role") == "combobox" or f.get("tag") == "select" else ftype
-                        display_val = str(val or "")
-
-                        if not selector:
-                            field_results.append({
-                                "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),
-                                "value_filled": display_val, "fill_status": "SKIPPED (no selector)",
-                            })
-                            continue
-
-                        try:
-                            loc: Locator = scope.locator(selector).first
-                            if await loc.count() == 0 and f.get("placeholder"):
-                                loc = scope.get_by_placeholder(str(f["placeholder"])).first
-                            if ftype == "file":
-                                if f.get("source") != "optional_file" and resume_pdf_path and os.path.exists(resume_pdf_path):
-                                    await loc.set_input_files(resume_pdf_path, timeout=5000)
-                                    filled_count += 1
-                                    pdf_name = os.path.basename(resume_pdf_path)
-                                    logs.append({"timestamp": now_iso(), "action": "FILE_UPLOADED", "details": f"Uploaded PDF ({pdf_name}) to '{lbl}'", "status": "success"})
-                                    field_results.append({
-                                        "label": lbl, "control_type": "file", "source": f.get("source", "resume_pdf"),
-                                        "value_filled": pdf_name, "fill_status": "UPLOADED",
-                                    })
-                                else:
-                                    field_results.append({
-                                        "label": lbl, "control_type": "file", "source": f.get("source", "optional_file"),
-                                        "value_filled": "(optional file skipped)", "fill_status": "SKIPPED",
-                                    })
-                            elif ftype == "checkbox":
-                                should_check = str(val).lower() in ["true", "yes", "1", "checked"]
-                                is_checked = await loc.is_checked(timeout=3000)
-                                if should_check and not is_checked:
-                                    await loc.check(force=True, timeout=3000)
-                                elif not should_check and is_checked:
-                                    await loc.uncheck(force=True, timeout=3000)
-                                filled_count += 1
-                                field_results.append({
-                                    "label": lbl, "control_type": "checkbox", "source": f.get("source", "checkbox"),
-                                    "value_filled": "Checked" if should_check else "Unchecked", "fill_status": "CHECKED" if should_check else "UNCHECKED",
-                                })
-                            elif ftype == "radio":
-                                if str(val).lower() in ["true", "yes", "1"]:
-                                    await loc.check(force=True, timeout=3000)
-                                    filled_count += 1
-                                    field_results.append({
-                                        "label": lbl, "control_type": "radio", "source": f.get("source", "profile"),
-                                        "value_filled": "Selected", "fill_status": "SELECTED",
-                                    })
-                                else:
-                                    field_results.append({
-                                        "label": lbl, "control_type": "radio", "source": f.get("source", "profile"),
-                                        "value_filled": "(not selected)", "fill_status": "SKIPPED",
-                                    })
-                            elif f.get("tag") == "select":
-                                if str(val).strip():
-                                    try:
-                                        await loc.select_option(value=str(val), force=True, timeout=3000)
-                                    except Exception:
-                                        await loc.select_option(label=str(val), force=True, timeout=3000)
-                                    try:
-                                        await loc.evaluate(
-                                            "el => { el.dispatchEvent(new Event('change', { bubbles: true })); if (window.jQuery) { try { window.jQuery(el).trigger('change'); } catch(e){} } }"
-                                        )
-                                    except Exception:
-                                        pass
-                                    filled_count += 1
-                                    field_results.append({
-                                        "label": lbl, "control_type": "select", "source": f.get("source", "profile"),
-                                        "value_filled": display_val, "fill_status": "SELECTED",
-                                    })
-                                else:
-                                    field_results.append({
-                                        "label": lbl, "control_type": "select", "source": f.get("source", "profile"),
-                                        "value_filled": "", "fill_status": "SKIPPED (empty)",
-                                    })
-                            elif f.get("role") == "combobox":
-                                if str(val).strip():
-                                    await loc.click(timeout=3000)
-                                    await loc.fill(str(val), timeout=3000)
-                                    await page.wait_for_timeout(400)
-                                    await loc.press("Enter", timeout=3000)
-                                    filled_count += 1
-                                    field_results.append({
-                                        "label": lbl, "control_type": "dropdown", "source": f.get("source", "profile"),
-                                        "value_filled": display_val, "fill_status": "SELECTED",
-                                    })
-                                else:
-                                    field_results.append({
-                                        "label": lbl, "control_type": "dropdown", "source": f.get("source", "profile"),
-                                        "value_filled": "", "fill_status": "SKIPPED (empty)",
-                                    })
-                            else:
-                                if str(val).strip():
-                                    await loc.fill(str(val), timeout=3000)
-                                    filled_count += 1
-                                    field_results.append({
-                                        "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),
-                                        "value_filled": display_val, "fill_status": "FILLED",
-                                    })
-                                else:
-                                    field_results.append({
-                                        "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),
-                                        "value_filled": "", "fill_status": "SKIPPED (empty)",
-                                    })
-                        except Exception as field_err:
-                            logger.debug(f"Could not fill field '{lbl}' ({selector}): {field_err}")
-                            field_results.append({
-                                "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),
-                                "value_filled": display_val, "fill_status": f"FAILED ({str(field_err)[:60]})",
-                            })
-
-                    logs.append({
-                        "timestamp": now_iso(),
-                        "action": "FORM_FILLED",
-                        "details": f"Populated {filled_count} form fields on {domain}.",
-                        "status": "success",
-                    })
-
-                    # Check challenge (reCAPTCHA / Turnstile / visual portal Captcha field) right before live submit
-                    post_fill_challenge = await self._detect_blocking_challenge(page, include_form_captcha=not dry_run)
-                    if post_fill_challenge:
-                        shot = await self._take_screenshot(page, user.id, "pre_submit_challenge")
-                        outcome_message = post_fill_challenge
-                        logs.append({"timestamp": now_iso(), "action": "CHALLENGE_STOP", "details": post_fill_challenge, "status": "warning"})
-                    elif dry_run:
-                        shot = await self._take_screenshot(page, user.id, "dry_run")
-                        outcome_message = f"Dry-run completed: filled {filled_count} fields cleanly. Ready for live submit."
-                        logs.append({"timestamp": now_iso(), "action": "DRY_RUN_COMPLETE", "details": outcome_message, "status": "success"})
-                    else:
-                        submitted_click = await self._click_matching_button(
-                            scope,
-                            ["submit application", "submit", "send application", "complete application", "apply now", "apply"],
+                        page, scope, _ = await self._resolve_form_scope(
+                            page, effective_submit_url, profile=profile, preferred_role_title=preferred_role, logs=logs
                         )
-                        if not submitted_click and scope != page:
-                            submitted_click = await self._click_matching_button(
-                                page,
-                                ["submit application", "submit", "send application", "apply"],
-                            )
 
-                        if submitted_click:
-                            await page.wait_for_timeout(3500)
-                            shot = await self._take_screenshot(page, user.id, "submitted")
-                            page_text = (await page.inner_text("body")).lower()
-                            if any(k in page_text for k in [
-                                "thank you", "application has been received", "application received",
-                                "successfully submitted", "we have received your application", "thanks for applying"
-                            ]):
-                                submission_status = "Applied"
-                                approval_status = "approved"
-                                outcome_message = f"Live application submitted and confirmed by {job_rec.company_name} ({domain})!"
-                                logs.append({"timestamp": now_iso(), "action": "APPLICATION_CONFIRMED", "details": outcome_message, "status": "success"})
-                            else:
-                                post_submit_challenge = await self._detect_blocking_challenge(page)
-                                if post_submit_challenge:
-                                    outcome_message = f"Form filled ({filled_count} fields), paused at verification check: {post_submit_challenge}"
-                                    logs.append({"timestamp": now_iso(), "action": "VERIFICATION_REQUIRED", "details": outcome_message, "status": "warning"})
-                                else:
-                                    submission_status = "Ready_For_Approval"
-                                    outcome_message = (
-                                        f"Filled {filled_count} fields and clicked Submit on {domain}. "
-                                        f"Please check the verification screenshot and audit DOCX to confirm submission."
-                                    )
-                                    logs.append({"timestamp": now_iso(), "action": "SUBMIT_CLICKED_NEEDS_CHECK", "details": outcome_message, "status": "info"})
-                        else:
-                            shot = await self._take_screenshot(page, user.id, "no_submit_btn")
-                            outcome_message = f"Filled {filled_count} fields, but no Submit button matched automatically. Check screenshot."
-                            logs.append({"timestamp": now_iso(), "action": "SUBMIT_BUTTON_MISSING", "details": outcome_message, "status": "warning"})
-            finally:
-                await browser.close()
+                early_hitl = await _fill_and_submit_pipeline(domain)
+                if early_hitl:
+                    return early_hitl
+        finally:
+            if not handed_off:
+                try:
+                    await browser.close()
+                except Exception:
+                    pass
+                try:
+                    await p.stop()
+                except Exception:
+                    pass
 
         audit_doc_name = self.generate_fill_audit_docx(
             user=user,
@@ -2687,6 +3228,7 @@ class CareerLinkApplierService:
         audit_doc_filename: Optional[str] = None,
         status_override: Optional[str] = None,
         imap_configured: bool = False,
+        tailored_resume_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         app_rec = (
             await db.execute(
@@ -2694,12 +3236,13 @@ class CareerLinkApplierService:
             )
         ).scalars().first()
 
+        resolved_tr_id = tailored_resume.id if tailored_resume else tailored_resume_id
         now = datetime.now(timezone.utc)
         if not app_rec:
             app_rec = Application(
                 user_id=user.id,
                 job_id=job_rec.id,
-                tailored_resume_id=tailored_resume.id if tailored_resume else None,
+                tailored_resume_id=resolved_tr_id,
                 status=submission_status,
                 mode="auto",
                 approval_status=approval_status,
@@ -2711,8 +3254,8 @@ class CareerLinkApplierService:
             )
             db.add(app_rec)
         else:
-            if tailored_resume:
-                app_rec.tailored_resume_id = tailored_resume.id
+            if resolved_tr_id:
+                app_rec.tailored_resume_id = resolved_tr_id
             app_rec.status = submission_status
             app_rec.approval_status = approval_status
             app_rec.form_questions_answers = qa_summary

@@ -55,6 +55,11 @@ class DefaultPasswordRequest(BaseModel):
     password: Optional[str] = None
 
 
+class ResolveChallengeRequest(BaseModel):
+    session_id: str
+    code: str
+
+
 async def _load_full_profile(db: AsyncSession, user_id: str) -> UserProfile:
     query = (
         select(UserProfile)
@@ -155,6 +160,30 @@ async def submit_career_application(
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Career form execution error: {str(exc)}")
+
+
+@router.post("/resolve-challenge")
+async def resolve_career_challenge(
+    payload: ResolveChallengeRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Delivers user-supplied CAPTCHA characters or Email OTP code into the live paused Playwright session
+    (held open for up to 3 minutes across workers) and completes inspection or submission.
+    """
+    session_id = (payload.session_id or "").strip()
+    code = (payload.code or "").strip()
+    if not session_id or not code:
+        raise HTTPException(status_code=400, detail="Session ID and verification code are required.")
+
+    result = await career_link_applier.resolve_hitl_challenge(
+        user_id=current_user.id,
+        session_id=session_id,
+        code=code,
+    )
+    if result.get("status") == "error":
+        raise HTTPException(status_code=400, detail=result.get("message") or "Challenge resolution failed.")
+    return result
 
 
 @router.get("/default-password")

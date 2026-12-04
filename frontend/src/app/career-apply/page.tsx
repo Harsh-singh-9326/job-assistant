@@ -59,8 +59,10 @@ function CareerApplyContent() {
   const [showRevealedPwd, setShowRevealedPwd] = useState(false);
   const [savingDefaultPwd, setSavingDefaultPwd] = useState(false);
 
-  // OTP state
+  // OTP & CAPTCHA live HITL state
   const [otpCode, setOtpCode] = useState('');
+  const [captchaCode, setCaptchaCode] = useState('');
+  const [resolvingCaptcha, setResolvingCaptcha] = useState(false);
   const [pendingAction, setPendingAction] = useState<'inspect' | 'submit_dry' | 'submit_live'>('inspect');
 
   const [inspecting, setInspecting] = useState(false);
@@ -204,8 +206,12 @@ function CareerApplyContent() {
       setSubmitResult(res);
       if (res.status === 'otp_required') {
         toast.warning('Email OTP Required to complete submission', { description: res.message });
+      } else if (res.status === 'captcha_required') {
+        setCaptchaCode('');
+        toast.warning('Live CAPTCHA Verification Needed', { description: res.message });
       } else if (res.status === 'applied') {
         setOtpCode('');
+        setCaptchaCode('');
         toast.success('Application submitted live & DOCX Audit generated!', { description: res.message });
       } else {
         setOtpCode('');
@@ -221,11 +227,89 @@ function CareerApplyContent() {
     }
   };
 
+  const handleCaptchaResolve = async () => {
+    if (!submitResult?.challenge_session_id || !captchaCode.trim()) {
+      toast.error('Please enter the characters shown in the CAPTCHA image.');
+      return;
+    }
+    setResolvingCaptcha(true);
+    try {
+      const res = await api.resolveCareerChallenge({
+        session_id: submitResult.challenge_session_id,
+        code: captchaCode.trim(),
+      });
+      if (res.status === 'session_expired') {
+        toast.error('Live CAPTCHA session expired', { description: res.message });
+        return;
+      }
+      setSubmitResult(res);
+      setCaptchaCode('');
+      if (res.status === 'captcha_required') {
+        toast.warning('CAPTCHA mismatch — please try the refreshed image', { description: res.message });
+      } else if (res.status === 'applied') {
+        toast.success('Application submitted live & DOCX Audit generated!', { description: res.message });
+      } else {
+        toast.info('Submission completed', { description: res.message });
+      }
+      loadAuxData(showRevealedPwd);
+    } catch (e: any) {
+      toast.error('CAPTCHA verification failed', { description: e.message });
+    } finally {
+      setResolvingCaptcha(false);
+    }
+  };
+
   const handleOtpResume = async () => {
     if (!otpCode.trim()) {
       toast.error('Please enter the verification / OTP code sent to your email.');
       return;
     }
+    const activeOtpSessionId =
+      (inspectResult?.status === 'otp_required' && inspectResult?.challenge_session_id) ||
+      (submitResult?.status === 'otp_required' && submitResult?.challenge_session_id);
+
+    if (activeOtpSessionId) {
+      const isInspect = inspectResult?.status === 'otp_required';
+      if (isInspect) setInspecting(true);
+      else setSubmitting(true);
+      try {
+        const res = await api.resolveCareerChallenge({
+          session_id: activeOtpSessionId,
+          code: otpCode.trim(),
+        });
+        if (res.status !== 'session_expired') {
+          if (isInspect) {
+            setInspectResult(res);
+            if (res.status === 'ready') {
+              setFields(res.fields || []);
+              setCoverLetter(res.cover_letter || '');
+              setResumeType(res.recommended_resume_type || 'auto');
+              setOtpCode('');
+              toast.success(`Verified OTP & inspected ${res.fields?.length || 0} form fields`);
+            } else if (res.status === 'otp_required') {
+              toast.warning('OTP code not accepted — please check and try again');
+            }
+          } else {
+            setSubmitResult(res);
+            if (res.status !== 'otp_required') setOtpCode('');
+            if (res.status === 'applied') {
+              toast.success('OTP verified & application submitted live!');
+            } else if (res.status === 'captcha_required') {
+              toast.warning('OTP verified — please complete CAPTCHA below to submit');
+            }
+          }
+          loadAuxData(showRevealedPwd);
+          return;
+        }
+      } catch (e: any) {
+        toast.error('OTP verification failed', { description: e.message });
+        return;
+      } finally {
+        setInspecting(false);
+        setSubmitting(false);
+      }
+    }
+
     if (pendingAction === 'inspect' || !inspectResult?.fields?.length) {
       await handleInspect(url, otpCode.trim());
     } else {
@@ -880,8 +964,58 @@ function CareerApplyContent() {
         </div>
       )}
 
+      {/* Interactive Visual CAPTCHA Handoff Card (Live Same-Session Resolution) */}
+      {submitResult?.status === 'captcha_required' && (
+        <Card className="border-amber-300 bg-amber-50/40">
+          <CardContent className="p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <ShieldCheck className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1 flex-1">
+                <h3 className="text-sm font-semibold text-ink">
+                  Visual CAPTCHA Verification Required ({submitResult.company_name || 'Career Portal'})
+                </h3>
+                <p className="text-xs text-ink-secondary leading-relaxed">{submitResult.message}</p>
+
+                {submitResult.captcha_image_filename && (
+                  <div className="pt-2">
+                    <div className="inline-block rounded-lg border border-amber-300 bg-white p-2 shadow-sm">
+                      <img
+                        src={api.getCareerScreenshotUrl(submitResult.captcha_image_filename)}
+                        alt="Live CAPTCHA Image"
+                        className="max-h-28 w-auto object-contain"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                  <Input
+                    value={captchaCode}
+                    onChange={(e) => setCaptchaCode(e.target.value)}
+                    placeholder="Type characters from CAPTCHA image..."
+                    className="max-w-xs font-mono text-sm"
+                  />
+                  <Button
+                    variant="primary"
+                    onClick={handleCaptchaResolve}
+                    disabled={resolvingCaptcha || !captchaCode.trim()}
+                  >
+                    {resolvingCaptcha ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Send className="h-4 w-4" />
+                    )}
+                    <span>Enter CAPTCHA &amp; Submit Live</span>
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Step 3: Submission Verification, Per-Field Audit Table & DOCX Export */}
-      {submitResult && (
+      {submitResult && submitResult.status !== 'captcha_required' && submitResult.status !== 'otp_required' && (
         <Card
           className={
             submitResult.status === 'applied'
