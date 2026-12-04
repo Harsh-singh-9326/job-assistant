@@ -625,14 +625,15 @@ class CareerLinkApplierService:
             return None
 
     @staticmethod
-    async def _detect_blocking_challenge(page: Page) -> Optional[str]:
+    async def _detect_blocking_challenge(page: Page, include_form_captcha: bool = False) -> Optional[str]:
         """
         Detects visible interactive CAPTCHA / Cloudflare Turnstile / human-verification gates.
+        When include_form_captcha=True (right before live submit), also catches portal-native text/image CAPTCHA fields.
         Never attempts to solve or bypass challenges.
         """
         try:
             info = await page.evaluate(
-                """() => {
+                """(includeFormCaptcha) => {
                     const bodyText = (document.body ? document.body.innerText : '').toLowerCase();
                     const title = (document.title || '').toLowerCase();
                     if (title.includes('just a moment') || bodyText.includes('verify you are human') || bodyText.includes('checking your browser')) {
@@ -649,8 +650,21 @@ class CareerLinkApplierService:
                             return 'Interactive CAPTCHA / Turnstile challenge detected on form.';
                         }
                     }
+                    if (includeFormCaptcha) {
+                        const captchaInput = Array.from(document.querySelectorAll('input')).find(el => {
+                            if (el.type === 'hidden') return false;
+                            const r = el.getBoundingClientRect();
+                            if (r.width === 0 || r.height === 0) return false;
+                            const m = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+                            return /\\bcaptcha\\b/.test(m);
+                        });
+                        if (captchaInput) {
+                            return 'Visual image/text CAPTCHA input detected on form. Automated systems cannot solve CAPTCHAs — please complete verification manually on the portal.';
+                        }
+                    }
                     return null;
-                }"""
+                }""",
+                include_form_captcha,
             )
             return info
         except Exception:
@@ -1442,13 +1456,20 @@ class CareerLinkApplierService:
                 const seenSelectors = new Set();
 
                 const isIgnorable = (el) => {
+                    if (el.disabled || el.readOnly) return true;
                     const tag = el.tagName.toLowerCase();
                     const type = tag === 'textarea' ? 'textarea' : (tag === 'select' ? 'select' : (el.type || 'text').toLowerCase());
                     if (['hidden', 'submit', 'button', 'reset', 'search', 'image'].includes(type)) return true;
+                    const cls = String(el.className || '').toLowerCase();
+                    if (cls.includes('readonly') || cls.includes('requiredinput')) return true;
                     const nameId = ((el.name || '') + ' ' + (el.id || '')).toLowerCase();
                     if (nameId.includes('g-recaptcha') || nameId.includes('h-captcha') || nameId.includes('turnstile')) return true;
                     if ((el.id || '').includes('iti-') && type === 'search') return true;
-                    if ((el.className || '').includes('requiredInput')) return true;
+                    // Static display unit boxes (e.g., Bootstrap/Keka 'Years', 'Months', 'INR' adornments without name/id)
+                    if (tag === 'input' && type === 'text' && !el.name && !el.id && !el.placeholder) {
+                        const v = (el.value || '').trim().toLowerCase();
+                        if (['years', 'year', 'months', 'month', 'days', 'inr', 'usd', 'eur', 'gbp', ''].includes(v) && el.closest('.input-group-dropdown, .dropdown')) return true;
+                    }
                     const meta = (nameId + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
                     if (/search keyword|search job|newsletter|subscribe|cookie/.test(meta)) return true;
                     if (el.closest('nav, header, footer, [role="search"], [class*="filter" i], [id*="filter" i]')) return true;
@@ -1560,12 +1581,19 @@ class CareerLinkApplierService:
                     const rect = el.getBoundingClientRect();
                     const isFile = type === 'file';
                     const isBool = type === 'checkbox' || type === 'radio';
+                    const isSelect2 = tag === 'select' && (
+                        String(el.className || '').toLowerCase().includes('select2') ||
+                        Boolean(el.nextElementSibling && String(el.nextElementSibling.className || '').toLowerCase().includes('select2'))
+                    );
                     const isCombobox = el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') === 'list';
                     if (isCombobox) {
                         const parentRect = el.parentElement ? el.parentElement.getBoundingClientRect() : rect;
                         if (parentRect.width < 10 || parentRect.height < 10) return;
                     } else if (isBool) {
                         if (rect.width === 0 || rect.height === 0) return;
+                    } else if (isSelect2) {
+                        const parentRect = el.parentElement ? el.parentElement.getBoundingClientRect() : rect;
+                        if (parentRect.width < 10 || parentRect.height < 10) return;
                     } else if (!isFile && (rect.width < 5 || rect.height < 5)) {
                         return;
                     }
@@ -1576,6 +1604,8 @@ class CareerLinkApplierService:
 
                     let label = getLabel(el).replace(/\\s+/g, ' ').trim();
                     if (!label && el.getAttribute('role') === 'combobox') return;
+                    // Skip unlabelled anonymous shims inside dropdowns
+                    if (!label && !el.name && !el.id && !el.placeholder && !isFile) return;
 
                     const options = [];
                     if (tag === 'select') {
@@ -1595,21 +1625,171 @@ class CareerLinkApplierService:
                         id: el.id || '',
                         label: label || `Field ${results.length + 1}`,
                         placeholder: el.placeholder || '',
+                        maxlength: el.maxLength > 0 ? el.maxLength : 0,
+                        select2: isSelect2,
                         required: Boolean(el.required || el.getAttribute('aria-required') === 'true' || label.includes('*')),
                         role: el.getAttribute('role') || '',
-                        options: options.slice(0, 40)
+                        options: options.slice(0, 300)
                     });
                 });
                 return results;
             }"""
         )
 
+        # Extract realistic job/organization location from page metadata/JD when available
+        job_loc = "India / Remote"
+        jd_preview = (meta.get("jdText") or "")[:2500]
+        loc_m = re.search(
+            r"(?:Location|Locations|City|Office)\s*[:\-]\s*([A-Za-z][A-Za-z\s,]{2,45})",
+            jd_preview,
+            re.I,
+        )
+        if loc_m:
+            job_loc = loc_m.group(1).strip().split("\n")[0][:60]
+
         return {
             "job_title": raw_title[:180],
             "company_name": company_name[:120],
-            "location": "India / Remote",
+            "location": job_loc,
             "jd_text": meta.get("jdText", ""),
         }, fields
+
+    # ------------------------------------------------------------------
+    # Profile Resolution Helpers (General Across All Portals)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _resolve_candidate_name(
+        user: User, profile: Optional[UserProfile], resume_text: str = ""
+    ) -> Tuple[str, str, str]:
+        raw_full = (user.full_name or "").strip()
+        parts = [p for p in raw_full.split() if p]
+        first = parts[0] if parts else "Candidate"
+        last = " ".join(parts[1:]) if len(parts) > 1 else ""
+
+        if not last:
+            search_corpus = "\n".join([
+                resume_text[:1200] if resume_text else "",
+                (profile.summary or "")[:600] if profile else "",
+            ])
+            # Match header full name like "HARSH SINGH" -> ("Harsh", "Singh")
+            for line in search_corpus.splitlines()[:12]:
+                clean_line = re.sub(r"[^A-Za-z\s'-]", " ", line).strip()
+                m = re.search(
+                    rf"\b({re.escape(first)})\s+([A-Za-z][A-Za-z'-]{{1,24}})\b",
+                    clean_line,
+                    re.I,
+                )
+                if m:
+                    candidate_last = m.group(2).strip()
+                    if candidate_last.lower() not in {"engineer", "developer", "admin", "administrator", "resume", "cv", "devops", "linux"}:
+                        first = m.group(1).strip().title() if first.isupper() or first.islower() else first
+                        last = candidate_last.title() if candidate_last.isupper() or candidate_last.islower() else candidate_last
+                        break
+
+        full_resolved = f"{first} {last}".strip() if last else first
+        return full_resolved, first, last
+
+    @staticmethod
+    def _resolve_candidate_location(
+        profile: UserProfile,
+        job: Optional[JobPosting],
+        resume_text: str = "",
+        jd_text: str = "",
+    ) -> str:
+        onboarding = profile.onboarding_data or {}
+        explicit_city = (onboarding.get("city") or onboarding.get("current_location") or "").strip()
+        if explicit_city:
+            return explicit_city
+
+        # Check top header lines of uploaded resume first for contact city (e.g., "Mumbai, India")
+        resume_city = ""
+        if resume_text:
+            for line in resume_text.splitlines()[:10]:
+                m_city = re.search(
+                    r"\b([A-Za-z][A-Za-z ]{1,22}?),\s*(?:India|Maharashtra|Karnataka|Delhi|Telangana|Tamil Nadu|Gujarat|West Bengal|Kerala|Haryana|Uttar Pradesh|Rajasthan|USA|UK)\b",
+                    line,
+                    re.I,
+                )
+                if m_city:
+                    cand = m_city.group(1).strip()
+                    if len(cand.split()) <= 3 and not any(k in cand.lower() for k in ["engineer", "devops", "cloud", "linux", "skills", "summary"]):
+                        resume_city = cand.title()
+                        break
+
+        prof_loc = (profile.location or "").strip()
+        if resume_city:
+            # Prefer verified city from resume header if profile.location is missing or absent from resume text
+            if not prof_loc or (resume_text and prof_loc.lower() not in resume_text.lower()):
+                return resume_city
+
+        if prof_loc:
+            return prof_loc
+
+        # Fallback to job/organization location if neither profile nor resume specifies one
+        if job and job.location and "remote" not in job.location.lower():
+            return job.location
+        if jd_text:
+            m_org = re.search(r"\b(Mumbai|Bengaluru|Bangalore|Ahmedabad|Pune|Hyderabad|Chennai|Delhi|Noida|Gurugram|Kochi|Kolkata)\b", jd_text, re.I)
+            if m_org:
+                return m_org.group(1).title()
+        return "India"
+
+    @staticmethod
+    def _split_phone(raw_phone: str) -> Tuple[str, str]:
+        p = (raw_phone or "").strip()
+        if not p:
+            return "+91", "9326707697"
+        m = re.match(r"^\+?(\d{1,3})[\s\-().]*(.+)$", p) if p.startswith("+") else None
+        if m:
+            code = f"+{m.group(1)}"
+            digits = re.sub(r"\D", "", m.group(2))
+            return code, digits or re.sub(r"\D", "", p)
+        digits = re.sub(r"\D", "", p)
+        if len(digits) > 10 and digits.startswith("91"):
+            return "+91", digits[2:]
+        return "+91", digits
+
+    @staticmethod
+    def _compute_experience_ym(profile: UserProfile, resume_text: str = "") -> Tuple[int, int]:
+        def parse_dt(s: str, is_end: bool = False) -> Optional[datetime]:
+            txt = (s or "").strip()
+            if not txt:
+                return datetime.now(timezone.utc) if is_end else None
+            if any(k in txt.lower() for k in ["present", "current", "till date", "now"]):
+                return datetime.now(timezone.utc)
+            for fmt in ("%b %Y", "%B %Y", "%Y-%m-%d", "%Y-%m", "%m/%Y", "%Y"):
+                try:
+                    dt = datetime.strptime(txt, fmt)
+                    return dt.replace(tzinfo=timezone.utc)
+                except Exception:
+                    continue
+            m = re.search(r"(20\d{2}|19\d{2})", txt)
+            if m:
+                return datetime(int(m.group(1)), 1, 1, tzinfo=timezone.utc)
+            return None
+
+        total_months = 0
+        for exp in (profile.experiences or []):
+            sd = parse_dt(exp.start_date or "", is_end=False)
+            ed = parse_dt(exp.end_date or "", is_end=True)
+            if sd and ed and ed >= sd:
+                months = (ed.year - sd.year) * 12 + (ed.month - sd.month)
+                total_months += max(1, months)
+
+        about_yoe = (profile.onboarding_data or {}).get("about_me", {}).get("total_years_experience")
+        try:
+            yoe_float = float(about_yoe) if about_yoe is not None else 0.0
+        except Exception:
+            yoe_float = 0.0
+        yoe_months = int(round(yoe_float * 12))
+
+        effective_months = max(total_months, yoe_months)
+        if effective_months == 0 and resume_text:
+            m_yr = re.search(r"(\d+(?:\.\d+)?)\+?\s*(?:years?|yrs?)\s+(?:of\s+)?experience", resume_text, re.I)
+            if m_yr:
+                effective_months = int(round(float(m_yr.group(1)) * 12))
+
+        return effective_months // 12, effective_months % 12
 
     # ------------------------------------------------------------------
     # Field-to-Profile Mapping
@@ -1621,11 +1801,11 @@ class CareerLinkApplierService:
         profile: UserProfile,
         job: JobPosting,
         cover_letter: str,
+        resume_text: str = "",
     ) -> List[Dict[str, Any]]:
-        full_name = (user.full_name or "Candidate").strip()
-        parts = full_name.split()
-        first_name = parts[0] if parts else "Candidate"
-        last_name = " ".join(parts[1:]) if len(parts) > 1 else "Applicant"
+        full_name, first_name, last_name = self._resolve_candidate_name(user, profile, resume_text)
+        dial_code, local_phone = self._split_phone(profile.phone or "+91 9326707697")
+        exp_years, exp_months = self._compute_experience_ym(profile, resume_text)
 
         exps = profile.experiences or []
         edus = profile.educations or []
@@ -1634,7 +1814,35 @@ class CareerLinkApplierService:
         discipline = edus[0].field_of_study if edus else "Computer Science / IT"
         current_company = exps[0].company if exps else ""
         current_title = exps[0].title if exps else (profile.headline or "Cloud & DevOps Engineer")
-        location_str = profile.location or "Mumbai, Maharashtra, India"
+        location_str = self._resolve_candidate_location(
+            profile, job, resume_text=resume_text, jd_text=(job.description_raw or "") if job else ""
+        )
+
+        onboarding_data = profile.onboarding_data or {}
+        sal_pref = profile.salary_preferences or {}
+        currency_code = str(sal_pref.get("currency") or "INR").upper()
+        try:
+            curr_sal_num = int(onboarding_data.get("current_salary") or sal_pref.get("min_salary") or 500000)
+        except Exception:
+            curr_sal_num = 500000
+        raw_exp_sal = onboarding_data.get("expected_salary") or profile.target_salary_min
+        try:
+            exp_sal_num = int(raw_exp_sal) if (raw_exp_sal and int(raw_exp_sal) > curr_sal_num) else int(round(curr_sal_num * 1.26 / 10000) * 10000)
+        except Exception:
+            exp_sal_num = int(round(curr_sal_num * 1.26 / 10000) * 10000)
+
+        notice_saved = onboarding_data.get("notice_period_days") or (onboarding_data.get("about_me") or {}).get("notice_period")
+
+        # Inspect form context globally so paired fields (countryCode+phone, currency+amount) format cleanly
+        all_metas = [
+            f"{(f.get('label') or '').lower()} {f.get('name', '').lower()} {f.get('id', '').lower()} {f.get('placeholder', '').lower()}"
+            for f in fields
+        ]
+        has_country_code_ctrl = any(
+            any(k in m for k in ["countrycode", "country code", "dialcode", "isd"])
+            for m in all_metas
+        )
+        has_currency_ctrl = any("currency" in m for m in all_metas)
 
         def has_word(pattern: str, text: str) -> bool:
             return bool(re.search(r"\b(?:" + pattern + r")\b", text))
@@ -1654,6 +1862,9 @@ class CareerLinkApplierService:
                 else:
                     value = "Will upload selected PDF Resume"
                     source = "resume_pdf"
+            elif has_word("captcha", meta):
+                value = ""
+                source = "captcha_manual"
             elif ftype == "checkbox":
                 if any(k in meta for k in ["agree", "acknowledge", "privacy", "consent", "terms", "confirm", "truth", "accurate", "own words"]):
                     value = "true"
@@ -1661,19 +1872,27 @@ class CareerLinkApplierService:
                 else:
                     value = "true" if f.get("required") else "false"
                     source = "checkbox"
-            elif "first name" in meta or f.get("id") == "first_name":
+            elif "first name" in meta or f.get("id") in ("first_name", "firstName") or "firstname" in meta:
                 value = first_name
-            elif "last name" in meta or f.get("id") == "last_name":
+            elif "middle name" in meta or "middlename" in meta:
+                value = ""
+            elif "last name" in meta or f.get("id") in ("last_name", "lastName") or "lastname" in meta:
                 value = last_name
             elif any(k in meta for k in ["full name", "your name", "_systemfield_name"]) or meta.strip() in ["name", "name*"]:
                 value = full_name
             elif ftype == "email" or has_word("email|e-mail", meta):
-                onboarding_email = (profile.onboarding_data or {}).get("contact_email") or (profile.onboarding_data or {}).get("email")
+                onboarding_email = onboarding_data.get("contact_email") or onboarding_data.get("email")
                 value = onboarding_email if onboarding_email else ("" if user.email.endswith(".local") else user.email)
                 if not value:
                     value = user.email
-            elif ftype == "tel" or has_word("phone|mobile|telephone", meta):
-                value = profile.phone or "+91 9326707697"
+            elif any(k in meta for k in ["countrycode", "country code", "dialcode", "dial code", "isd"]):
+                value = dial_code
+            elif ftype == "tel" or has_word("phone|mobile|telephone", meta) or "mobilephone" in meta:
+                max_len = int(f.get("maxlength") or 0)
+                if has_country_code_ctrl or (0 < max_len <= 13) or ".number" in meta:
+                    value = local_phone
+                else:
+                    value = f"{dial_code} {local_phone}"
             elif "linkedin" in meta:
                 value = profile.linkedin_url or profile.portfolio_url or "https://www.linkedin.com"
             elif "github" in meta:
@@ -1692,8 +1911,11 @@ class CareerLinkApplierService:
                 value = "India"
             elif "in which country" in lbl or "country do you" in lbl:
                 value = "India"
-            elif has_word("location|city|address|reside|residence", lbl) and "events" not in lbl:
+            elif "preferred location" in meta or "locationpreference" in meta:
                 value = location_str
+            elif has_word("location|city|address|reside|residence", lbl) or "currentlocation" in meta:
+                if "events" not in lbl:
+                    value = location_str
             elif has_word("school|university|college|institution", lbl) and not any(
                 ex in lbl for ex in ["high school", "result", "rationale", "past ten years", "ranking", "top "]
             ):
@@ -1706,10 +1928,29 @@ class CareerLinkApplierService:
                 value = current_company or "Independent"
             elif "current title" in meta or "headline" in meta:
                 value = current_title
-            elif has_word("salary|compensation|ctc|expected pay", lbl):
-                sal_pref = profile.salary_preferences or {}
-                min_sal = profile.target_salary_min or sal_pref.get("min_salary", 600000)
-                value = f"{int(min_sal)} INR"
+            elif "currency" in meta:
+                value = currency_code
+            elif has_word("salary|compensation|ctc|pay", meta) or "salary" in meta:
+                is_current_sal = any(k in meta for k in ["current", "present", "existing", "last drawn"])
+                amt = curr_sal_num if is_current_sal else exp_sal_num
+                if ftype == "number" or has_currency_ctrl or ".amount" in meta or "amount" in meta:
+                    value = str(amt)
+                else:
+                    value = f"{amt} {currency_code}"
+                source = "salary_computed"
+            elif "months" in meta and any(k in meta for k in ["experience", "workexperience"]):
+                value = str(exp_months)
+                source = "experience_computed"
+            elif has_word("experience|yoe", meta) or "workexperience" in meta or "years of exp" in meta:
+                value = str(exp_years)
+                source = "experience_computed"
+            elif any(k in meta for k in ["available to join", "availability", "notice period", "when can you join", "join date"]):
+                if notice_saved is not None and str(notice_saved).strip() != "":
+                    n_digits = re.sub(r"\D", "", str(notice_saved))
+                    value = n_digits if ftype == "number" or "days" in meta else str(notice_saved)
+                else:
+                    value = "0" if (ftype == "number" or "days" in meta) else "Immediate"
+                source = "availability_default"
             elif any(k in meta for k in ["cover letter", "cover_letter", "why are you interested", "why do you want", "motivation", "about yourself", "additional information", "anything else", "tell us about"]):
                 value = cover_letter
                 source = "cover_letter"
@@ -1736,15 +1977,28 @@ class CareerLinkApplierService:
             # If <select> has options, pick closest matching option text/value
             if f.get("options"):
                 opts = [o for o in f["options"] if o.get("text") or o.get("value")]
-                val_str = str(value).lower()
+                val_str = str(value).lower().strip()
                 matched_opt = None
                 for o in opts:
-                    if val_str and (val_str in o["text"].lower() or val_str == o["value"].lower()):
+                    o_val = (o.get("value") or "").lower().strip()
+                    o_txt = (o.get("text") or "").lower().strip()
+                    if val_str and (val_str == o_val or val_str == o_txt):
                         matched_opt = o["value"] or o["text"]
                         break
-                if not matched_opt and opts:
-                    # Pick first non-empty option if previous was placeholder
-                    non_empty = [o for o in opts if o["value"] and not o["text"].lower().startswith("select")]
+                if matched_opt is None and val_str:
+                    for o in opts:
+                        o_val = (o.get("value") or "").lower()
+                        o_txt = (o.get("text") or "").lower()
+                        if val_str in o_txt or val_str in o_val:
+                            matched_opt = o["value"] or o["text"]
+                            break
+                if matched_opt is None and opts:
+                    # Pick first non-empty meaningful option if previous was placeholder (e.g. Location Preference or fallback)
+                    non_empty = [
+                        o for o in opts
+                        if (o.get("value") or "").strip()
+                        and not (o.get("text") or "").lower().strip().startswith("select")
+                    ]
                     if non_empty:
                         matched_opt = non_empty[0]["value"]
                 if matched_opt is not None:
@@ -1944,7 +2198,14 @@ class CareerLinkApplierService:
                     await db.commit()
                     await db.refresh(job_rec)
 
-                mapped_fields = self._map_fields_to_profile(raw_fields, user, profile, job_rec, cover_letter)
+                primary_doc = (
+                    await db.execute(select(ResumeDocument).where(ResumeDocument.profile_id == profile.id))
+                ).scalars().first()
+                resume_text = (primary_doc.extracted_text or "") if primary_doc else ""
+
+                mapped_fields = self._map_fields_to_profile(
+                    raw_fields, user, profile, job_rec, cover_letter, resume_text=resume_text
+                )
                 shot = await self._take_screenshot(page, user.id, "inspect")
                 saved_cred_after = await self.get_portal_credential(db, user.id, domain)
 
@@ -2264,9 +2525,15 @@ class CareerLinkApplierService:
                             elif f.get("tag") == "select":
                                 if str(val).strip():
                                     try:
-                                        await loc.select_option(value=str(val), timeout=3000)
+                                        await loc.select_option(value=str(val), force=True, timeout=3000)
                                     except Exception:
-                                        await loc.select_option(label=str(val), timeout=3000)
+                                        await loc.select_option(label=str(val), force=True, timeout=3000)
+                                    try:
+                                        await loc.evaluate(
+                                            "el => { el.dispatchEvent(new Event('change', { bubbles: true })); if (window.jQuery) { try { window.jQuery(el).trigger('change'); } catch(e){} } }"
+                                        )
+                                    except Exception:
+                                        pass
                                     filled_count += 1
                                     field_results.append({
                                         "label": lbl, "control_type": "select", "source": f.get("source", "profile"),
@@ -2320,8 +2587,8 @@ class CareerLinkApplierService:
                         "status": "success",
                     })
 
-                    # Check challenge right before submit
-                    post_fill_challenge = await self._detect_blocking_challenge(page)
+                    # Check challenge (reCAPTCHA / Turnstile / visual portal Captcha field) right before live submit
+                    post_fill_challenge = await self._detect_blocking_challenge(page, include_form_captcha=not dry_run)
                     if post_fill_challenge:
                         shot = await self._take_screenshot(page, user.id, "pre_submit_challenge")
                         outcome_message = post_fill_challenge
