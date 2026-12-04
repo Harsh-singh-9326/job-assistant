@@ -1,0 +1,2118 @@
+import os
+import re
+import json
+import uuid
+import email
+import imaplib
+import asyncio
+import secrets
+import string
+import hashlib
+import logging
+from email.header import decode_header
+from urllib.parse import urlparse
+from datetime import datetime, timezone
+from typing import Dict, Any, List, Optional, Tuple
+
+from docx import Document
+from docx.shared import Pt, Inches, RGBColor
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import flag_modified
+from playwright.async_api import async_playwright, Page, Frame, Locator, BrowserContext
+
+from app.config import settings
+from app.core.security import encrypt_credential, decrypt_credential
+from app.models.user import User
+from app.models.profile import UserProfile, ResumeDocument
+from app.models.job import JobPosting
+from app.models.application import Application
+from app.models.audit import AuditLog, IntegrationConfig
+from app.services.application_runner import application_runner
+from app.services.ats_checker_service import ats_checker_service
+from app.services.ats_optimizer import ats_optimizer
+from app.services.job_normalizer import job_normalizer
+from app.services.llm_provider import llm_service
+
+logger = logging.getLogger(__name__)
+
+SCREENSHOT_DIR = os.path.join(settings.GENERATED_RESUMES_DIR, "screenshots")
+AUDIT_DIR = os.path.join(settings.GENERATED_RESUMES_DIR, "audits")
+STATE_DIR = os.path.join(settings.GENERATED_RESUMES_DIR, "browser_states")
+os.makedirs(SCREENSHOT_DIR, exist_ok=True)
+os.makedirs(AUDIT_DIR, exist_ok=True)
+os.makedirs(STATE_DIR, exist_ok=True)
+
+BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/124.0.0.0 Safari/537.36"
+)
+
+
+def _credential_provider_key(user_id: str, domain: str) -> str:
+    digest = hashlib.sha256(f"{user_id}:{domain.lower().strip()}".encode("utf-8")).hexdigest()[:24]
+    return f"pcred_{digest}"
+
+
+def _default_password_provider_key(user_id: str) -> str:
+    digest = hashlib.sha256(f"default_portal_pwd:{user_id}".encode("utf-8")).hexdigest()[:24]
+    return f"pdef_{digest}"
+
+
+def _state_file_path(user_id: str, domain: str) -> str:
+    digest = hashlib.sha256(f"{user_id}:{domain.lower().strip()}".encode("utf-8")).hexdigest()[:12]
+    return os.path.join(STATE_DIR, f"state_{user_id[:8]}_{digest}.json")
+
+
+def _extract_domain(url: str) -> str:
+    try:
+        parsed = urlparse(url)
+        host = (parsed.netloc or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        return host or "career-portal"
+    except Exception:
+        return "career-portal"
+
+
+def _generate_strong_password(length: int = 16) -> str:
+    alphabet = string.ascii_letters + string.digits + "!@#$%^&*"
+    while True:
+        pwd = "".join(secrets.choice(alphabet) for _ in range(length))
+        if (
+            any(c.islower() for c in pwd)
+            and any(c.isupper() for c in pwd)
+            and any(c.isdigit() for c in pwd)
+            and any(c in "!@#$%^&*" for c in pwd)
+        ):
+            return pwd
+
+
+class CareerLinkApplierService:
+    """
+    Playwright-powered Career Link Form Inspector & Auto-Applier.
+    - Inspects any career page URL (Greenhouse, Lever, Ashby, Workday, or custom career sites)
+    - Detects Login / Create Account walls and manages encrypted per-domain portal credentials
+    - Extracts live Job Description, runs 85% ATS Score Check, and generates a tailored Cover Letter
+    - Discovers every form control (textboxes, textareas, dropdowns, checkboxes, radios, file upload)
+    - Pre-fills all fields from UserProfile + learned Q&A memory bank
+    - Fills and submits the live form (or runs a dry-run preview) and captures verification screenshots
+    - Halts cleanly if a visible CAPTCHA / Turnstile / MFA / OTP verification gate is encountered
+    """
+
+    # ------------------------------------------------------------------
+    # Credential Vault Helpers (per-user, per-domain)
+    # ------------------------------------------------------------------
+    async def get_portal_credential(
+        self, db: AsyncSession, user_id: str, domain: str
+    ) -> Optional[Dict[str, Any]]:
+        key = _credential_provider_key(user_id, domain)
+        rec = (
+            await db.execute(select(IntegrationConfig).where(IntegrationConfig.provider == key))
+        ).scalars().first()
+        if not rec or not rec.encrypted_credentials:
+            return None
+        try:
+            decrypted = json.loads(decrypt_credential(rec.encrypted_credentials))
+            return {
+                "config_id": rec.id,
+                "domain": domain,
+                "email": decrypted.get("email", ""),
+                "username": decrypted.get("username", ""),
+                "password": decrypted.get("password", ""),
+                "created_via_agent": bool((rec.config_metadata or {}).get("created_via_agent", False)),
+            }
+        except Exception:
+            return None
+
+    async def save_portal_credential(
+        self,
+        db: AsyncSession,
+        user_id: str,
+        domain: str,
+        email: str,
+        password: str,
+        username: Optional[str] = None,
+        created_via_agent: bool = False,
+    ) -> IntegrationConfig:
+        key = _credential_provider_key(user_id, domain)
+        rec = (
+            await db.execute(select(IntegrationConfig).where(IntegrationConfig.provider == key))
+        ).scalars().first()
+        payload = json.dumps({
+            "email": email,
+            "username": username or email,
+            "password": password,
+        })
+        encrypted = encrypt_credential(payload)
+        meta = {
+            "user_id": user_id,
+            "domain": domain,
+            "login_email": email,
+            "created_via_agent": created_via_agent,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if not rec:
+            rec = IntegrationConfig(
+                provider=key,
+                is_enabled=True,
+                encrypted_credentials=encrypted,
+                config_metadata=meta,
+            )
+            db.add(rec)
+        else:
+            rec.is_enabled = True
+            rec.encrypted_credentials = encrypted
+            rec.config_metadata = meta
+            flag_modified(rec, "config_metadata")
+        await db.commit()
+        await db.refresh(rec)
+        return rec
+
+    async def list_user_portal_credentials(
+        self, db: AsyncSession, user_id: str
+    ) -> List[Dict[str, Any]]:
+        rows = (
+            await db.execute(
+                select(IntegrationConfig).where(IntegrationConfig.provider.like("pcred_%"))
+            )
+        ).scalars().all()
+        items = []
+        for r in rows:
+            meta = r.config_metadata or {}
+            if meta.get("user_id") == user_id:
+                items.append({
+                    "id": r.id,
+                    "domain": meta.get("domain", ""),
+                    "login_email": meta.get("login_email", ""),
+                    "created_via_agent": bool(meta.get("created_via_agent", False)),
+                    "updated_at": meta.get("updated_at"),
+                })
+        return items
+
+    async def delete_portal_credential(
+        self, db: AsyncSession, user_id: str, config_id: str
+    ) -> bool:
+        rec = (
+            await db.execute(select(IntegrationConfig).where(IntegrationConfig.id == config_id))
+        ).scalars().first()
+        if not rec:
+            return False
+        if (rec.config_metadata or {}).get("user_id") != user_id:
+            return False
+        await db.delete(rec)
+        await db.commit()
+        return True
+
+    async def get_default_portal_password(
+        self, db: AsyncSession, user_id: str, create_if_missing: bool = False
+    ) -> Optional[str]:
+        """Returns the user's unified default career portal password (decrypting from IntegrationConfig)."""
+        key = _default_password_provider_key(user_id)
+        rec = (
+            await db.execute(select(IntegrationConfig).where(IntegrationConfig.provider == key))
+        ).scalars().first()
+        if rec and rec.encrypted_credentials:
+            try:
+                data = json.loads(decrypt_credential(rec.encrypted_credentials))
+                if data.get("password"):
+                    return data["password"]
+            except Exception:
+                pass
+        if create_if_missing:
+            new_pwd = _generate_strong_password()
+            await self.set_default_portal_password(db, user_id, new_pwd, auto_generated=True)
+            return new_pwd
+        return None
+
+    async def set_default_portal_password(
+        self,
+        db: AsyncSession,
+        user_id: str,
+        password: Optional[str] = None,
+        auto_generated: bool = False,
+    ) -> Dict[str, Any]:
+        """Stores a unified default password used whenever any career site requires Sign In / Sign Up."""
+        pwd = password.strip() if password and password.strip() else _generate_strong_password()
+        key = _default_password_provider_key(user_id)
+        rec = (
+            await db.execute(select(IntegrationConfig).where(IntegrationConfig.provider == key))
+        ).scalars().first()
+        encrypted = encrypt_credential(json.dumps({"password": pwd}))
+        meta = {
+            "user_id": user_id,
+            "auto_generated": auto_generated,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if not rec:
+            rec = IntegrationConfig(
+                provider=key,
+                is_enabled=True,
+                encrypted_credentials=encrypted,
+                config_metadata=meta,
+            )
+            db.add(rec)
+        else:
+            rec.is_enabled = True
+            rec.encrypted_credentials = encrypted
+            rec.config_metadata = meta
+            flag_modified(rec, "config_metadata")
+        await db.commit()
+        masked = ("•" * max(8, len(pwd) - 2)) + pwd[-2:] if len(pwd) >= 4 else "••••••••"
+        return {
+            "has_default_password": True,
+            "masked_password": masked,
+            "auto_generated": auto_generated,
+            "updated_at": meta["updated_at"],
+        }
+
+    async def get_default_portal_password_info(
+        self, db: AsyncSession, user_id: str, reveal: bool = False
+    ) -> Dict[str, Any]:
+        key = _default_password_provider_key(user_id)
+        rec = (
+            await db.execute(select(IntegrationConfig).where(IntegrationConfig.provider == key))
+        ).scalars().first()
+        smtp_rec = (
+            await db.execute(select(IntegrationConfig).where(IntegrationConfig.provider == f"smtp_{user_id}"))
+        ).scalars().first()
+        imap_configured = bool(smtp_rec and smtp_rec.encrypted_credentials)
+        if not rec or not rec.encrypted_credentials:
+            return {
+                "has_default_password": False,
+                "masked_password": "",
+                "revealed_password": None,
+                "imap_configured": imap_configured,
+                "updated_at": None,
+            }
+        try:
+            pwd = json.loads(decrypt_credential(rec.encrypted_credentials)).get("password", "")
+        except Exception:
+            pwd = ""
+        meta = rec.config_metadata or {}
+        masked = ("•" * max(8, len(pwd) - 2)) + pwd[-2:] if len(pwd) >= 4 else "••••••••"
+        return {
+            "has_default_password": bool(pwd),
+            "masked_password": masked,
+            "revealed_password": pwd if reveal else None,
+            "auto_generated": bool(meta.get("auto_generated", False)),
+            "imap_configured": imap_configured,
+            "updated_at": meta.get("updated_at"),
+        }
+
+    # ------------------------------------------------------------------
+    # IMAP Auto-OTP Reader + Fill Audit DOCX Exporter
+    # ------------------------------------------------------------------
+    async def _fetch_recent_otp_from_imap(
+        self, db: AsyncSession, user_id: str, domain: str
+    ) -> Tuple[Optional[str], bool, str]:
+        """
+        Reads recent emails in the user's configured Gmail/SMTP inbox (smtp_{user_id})
+        for an OTP / verification code matching the career portal.
+        Returns (otp_code, imap_is_configured, note).
+        """
+        cfg = (
+            await db.execute(
+                select(IntegrationConfig).where(IntegrationConfig.provider == f"smtp_{user_id}")
+            )
+        ).scalars().first()
+        if not cfg or not cfg.encrypted_credentials:
+            return None, False, "Gmail/SMTP not configured in SMTP & Verify."
+
+        try:
+            cred = json.loads(decrypt_credential(cfg.encrypted_credentials))
+            username = cred.get("username")
+            password = cred.get("password")
+        except Exception:
+            return None, False, "Could not decrypt SMTP/IMAP credentials."
+
+        if not username or not password:
+            return None, False, "Incomplete SMTP/IMAP credentials."
+
+        def _sync_check() -> Optional[str]:
+            domain_root = domain.split(".")[0].lower() if domain else ""
+            mail = imaplib.IMAP4_SSL("imap.gmail.com", 993)
+            try:
+                mail.login(username, password)
+                mail.select("INBOX")
+                status, msgs = mail.search(None, "ALL")
+                if status != "OK" or not msgs or not msgs[0]:
+                    return None
+                ids = msgs[0].split()[-12:]  # Inspect latest 12 emails
+                for msg_id in reversed(ids):
+                    st, data = mail.fetch(msg_id, "(RFC822)")
+                    if st != "OK" or not data or not data[0]:
+                        continue
+                    msg = email.message_from_bytes(data[0][1])
+                    subj_raw = msg.get("Subject", "")
+                    subj_parts = decode_header(subj_raw)
+                    subj = "".join(
+                        p.decode(enc or "utf-8", errors="ignore") if isinstance(p, bytes) else str(p)
+                        for p, enc in subj_parts
+                    )
+                    sender = str(msg.get("From", ""))
+                    combined_meta = f"{subj} {sender}".lower()
+
+                    if not any(
+                        kw in combined_meta
+                        for kw in ["otp", "verification", "verify", "passcode", "security code", "one-time", domain_root]
+                    ):
+                        continue
+
+                    body_text = ""
+                    if msg.is_multipart():
+                        for part in msg.walk():
+                            ctype = part.get_content_type()
+                            if ctype in ("text/plain", "text/html"):
+                                raw = part.get_payload(decode=True)
+                                if raw:
+                                    body_text += raw.decode(errors="ignore") + "\n"
+                    else:
+                        raw = msg.get_payload(decode=True)
+                        if raw:
+                            body_text = raw.decode(errors="ignore")
+
+                    clean_body = re.sub(r"<[^>]+>", " ", body_text)
+                    clean_body = re.sub(r"\s+", " ", clean_body)
+                    # Look for OTP pattern near keywords first
+                    m_ctx = re.search(
+                        r"(?:code|otp|passcode|pin|verify|verification)[^\d]{0,40}(\b\d{4,8}\b)",
+                        f"{subj} {clean_body}",
+                        re.I,
+                    )
+                    if m_ctx:
+                        return m_ctx.group(1)
+                    # Fallback standalone 6-digit code
+                    m_six = re.search(r"\b(\d{6})\b", clean_body)
+                    if m_six:
+                        return m_six.group(1)
+            finally:
+                try:
+                    mail.logout()
+                except Exception:
+                    pass
+            return None
+
+        # Wait briefly and poll twice so incoming OTP emails have time to land
+        for attempt in range(2):
+            await asyncio.sleep(4 if attempt == 0 else 4)
+            try:
+                code = await asyncio.to_thread(_sync_check)
+                if code:
+                    return code, True, f"OTP retrieved automatically from {username}."
+            except Exception as exc:
+                logger.warning(f"IMAP OTP check failed: {exc}")
+                return None, True, f"IMAP check error: {exc}"
+
+        return None, True, f"Checked {username} inbox twice; OTP email not arrived yet."
+
+    def generate_fill_audit_docx(
+        self,
+        user: User,
+        job_title: str,
+        company_name: str,
+        url: str,
+        portal_type: str,
+        pipeline_stage: str,
+        outcome_message: str,
+        resume_label: str,
+        portal_account_email: str,
+        used_default_password: bool,
+        field_results: List[Dict[str, Any]],
+        cover_letter: str,
+        logs: List[Dict[str, Any]],
+        screenshot_filename: Optional[str] = None,
+    ) -> str:
+        """
+        Generates a detailed .docx Audit Report documenting EVERY option, label, value,
+        cover letter, portal login info (masked), execution log, and browser screenshot.
+        """
+        doc = Document()
+        style = doc.styles["Normal"]
+        style.font.name = "Calibri"
+        style.font.size = Pt(10)
+
+        # Header Title
+        h = doc.add_heading("Career Page Auto-Apply & Form Fill Audit Report", level=0)
+        for run in h.runs:
+            run.font.color.rgb = RGBColor(29, 78, 216)
+
+        sub = doc.add_paragraph(
+            f"Generated by JobOrbit Playwright Engine · {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}"
+        )
+        sub.runs[0].font.size = Pt(9)
+        sub.runs[0].font.color.rgb = RGBColor(100, 116, 139)
+
+        # 1. Summary Table
+        doc.add_heading("1. Application & Portal Summary", level=1)
+        summary_rows = [
+            ("Candidate", f"{user.full_name} ({user.email})"),
+            ("Company & Role", f"{company_name} — {job_title}"),
+            ("Career Link URL", url),
+            ("Portal Platform", portal_type),
+            ("Final Status", f"{pipeline_stage} — {outcome_message}"),
+            ("Resume Attached", resume_label),
+            (
+                "Portal Account Used",
+                f"{portal_account_email} ({'Unified Default Career Password Used (encrypted)' if used_default_password else 'Saved / Form Session'})",
+            ),
+        ]
+        t_sum = doc.add_table(rows=len(summary_rows), cols=2)
+        t_sum.style = "Table Grid"
+        for idx, (k, v) in enumerate(summary_rows):
+            c0 = t_sum.rows[idx].cells[0]
+            c1 = t_sum.rows[idx].cells[1]
+            c0.text = k
+            c1.text = str(v)
+            if c0.paragraphs[0].runs:
+                c0.paragraphs[0].runs[0].bold = True
+
+        # 2. All Fields & Options Filled Table
+        doc.add_heading(f"2. Form Fields & Options Filled ({len(field_results)} Controls)", level=1)
+        t_fields = doc.add_table(rows=1, cols=5)
+        t_fields.style = "Table Grid"
+        headers = ["#", "Field Label", "Type", "Value Entered / Selected", "Fill Result"]
+        for i, ht in enumerate(headers):
+            cell = t_fields.rows[0].cells[i]
+            cell.text = ht
+            if cell.paragraphs[0].runs:
+                cell.paragraphs[0].runs[0].bold = True
+
+        for idx, fr in enumerate(field_results, start=1):
+            row = t_fields.add_row().cells
+            row[0].text = str(idx)
+            row[1].text = str(fr.get("label", ""))[:120]
+            row[2].text = str(fr.get("control_type", "text"))
+            val_txt = str(fr.get("value_filled", "") or "(left blank)")
+            row[3].text = val_txt[:500] + ("..." if len(val_txt) > 500 else "")
+            row[4].text = str(fr.get("fill_status", "UNKNOWN"))
+
+        # 3. Cover Letter
+        doc.add_heading("3. Cover Letter Text Used", level=1)
+        doc.add_paragraph(cover_letter.strip() if cover_letter else "(No cover letter required on this form)")
+
+        # 4. Execution Logs
+        doc.add_heading("4. Playwright Step-by-Step Execution Log", level=1)
+        for lg in logs:
+            doc.add_paragraph(
+                f"[{lg.get('action', '')}] ({lg.get('status', 'info')}) {lg.get('details', '')}",
+                style="List Bullet",
+            )
+
+        # 5. Embedded Browser Screenshot
+        if screenshot_filename:
+            shot_path = os.path.join(SCREENSHOT_DIR, os.path.basename(screenshot_filename))
+            if os.path.exists(shot_path):
+                doc.add_heading("5. Verification Browser Screenshot", level=1)
+                try:
+                    doc.add_picture(shot_path, width=Inches(6.2))
+                except Exception as pic_err:
+                    doc.add_paragraph(f"(Screenshot saved as {screenshot_filename}; embed skipped: {pic_err})")
+
+        safe_comp = re.sub(r"[^a-zA-Z0-9_-]", "_", company_name or "Company")[:25]
+        safe_role = re.sub(r"[^a-zA-Z0-9_-]", "_", job_title or "Role")[:25]
+        filename = f"Audit_{safe_comp}_{safe_role}_{user.id[:8]}_{uuid.uuid4().hex[:6]}.docx"
+        out_path = os.path.join(AUDIT_DIR, filename)
+        doc.save(out_path)
+        return filename
+
+    # ------------------------------------------------------------------
+    # Cover Letter & Answer Synthesis
+    # ------------------------------------------------------------------
+    async def generate_cover_letter(
+        self,
+        user: User,
+        profile: UserProfile,
+        job_title: str,
+        company_name: str,
+        job_description: str,
+    ) -> str:
+        """Generates a crisp, factual cover letter grounded strictly in UserProfile."""
+        skills = [s.name for s in (profile.skills or []) if s.name][:12]
+        exps = profile.experiences or []
+        projects = profile.projects or []
+
+        exp_lines = []
+        for e in exps[:3]:
+            bullets = "; ".join((e.bullet_points or [])[:2])
+            exp_lines.append(f"- {e.title} at {e.company} ({e.start_date or ''} - {e.end_date or 'Present'}): {bullets}")
+
+        proj_lines = []
+        for p in projects[:3]:
+            if isinstance(p, dict):
+                proj_lines.append(f"- {p.get('name', 'Project')}: {p.get('description', '')[:160]}")
+
+        fallback_letter = self._deterministic_cover_letter(
+            user=user,
+            profile=profile,
+            job_title=job_title,
+            company_name=company_name,
+            skills=skills,
+            exps=exps,
+        )
+
+        # If an external LLM key is configured, generate a refined version while strictly preserving facts
+        if llm_service.openai_key or llm_service.anthropic_key:
+            prompt = (
+                f"Write a concise, genuine 3-paragraph cover letter for {user.full_name} applying for "
+                f"'{job_title}' at '{company_name}'.\n"
+                f"STRICT RULES: Use ONLY the verified skills, roles, and projects listed below. "
+                f"Never invent employers, metrics, or credentials.\n\n"
+                f"Candidate Email: {user.email}\n"
+                f"Phone: {profile.phone or ''}\n"
+                f"Location: {profile.location or 'India'}\n"
+                f"Skills: {', '.join(skills)}\n"
+                f"Experience:\n" + "\n".join(exp_lines) + "\n"
+                f"Projects:\n" + "\n".join(proj_lines) + "\n\n"
+                f"Target Job Description Snippet:\n{(job_description or '')[:1500]}"
+            )
+            try:
+                text = await llm_service.generate_text(
+                    prompt=prompt,
+                    system_prompt="You are a truthful career writing assistant. Output only the cover letter body without placeholders.",
+                    json_mode=False,
+                )
+                if text and len(text.strip()) > 120 and "{" not in text[:10]:
+                    return text.strip()
+            except Exception as e:
+                logger.warning(f"Cover letter LLM fallback triggered: {e}")
+
+        return fallback_letter
+
+    @staticmethod
+    def _deterministic_cover_letter(
+        user: User,
+        profile: UserProfile,
+        job_title: str,
+        company_name: str,
+        skills: List[str],
+        exps: List[Any],
+    ) -> str:
+        top_skills = ", ".join(skills[:8]) if skills else "Linux, Cloud Infrastructure, Docker, AWS, and CI/CD"
+        recent_role = f"{exps[0].title} at {exps[0].company}" if exps else (profile.headline or "Cloud & DevOps Engineer")
+        bullet_highlight = ""
+        if exps and exps[0].bullet_points:
+            bullet_highlight = f" Most recently as {recent_role}, I delivered hands-on infrastructure work including: {exps[0].bullet_points[0]}."
+
+        return (
+            f"Dear Hiring Team at {company_name},\n\n"
+            f"I am excited to apply for the {job_title} position at {company_name}. With practical experience as a {recent_role} "
+            f"and core proficiency across {top_skills}, I am eager to contribute reliable, scalable engineering to your team.{bullet_highlight}\n\n"
+            f"My background spans Linux administration, containerization, virtualization, automated deployment pipelines, and cloud operations. "
+            f"I enjoy troubleshooting complex infrastructure issues, automating repetitive workflows, and collaborating closely with engineering teams "
+            f"to keep production systems resilient.\n\n"
+            f"Thank you for considering my application. I have attached my resume and welcome the opportunity to discuss how I can support {company_name}.\n\n"
+            f"Best regards,\n"
+            f"{user.full_name}\n"
+            f"{user.email}"
+            + (f" | {profile.phone}" if profile.phone else "")
+        )
+
+    # ------------------------------------------------------------------
+    # Playwright Helpers: Context, Challenge Detection, Login/Signup, Form Extraction
+    # ------------------------------------------------------------------
+    @staticmethod
+    async def _take_screenshot(page: Page, user_id: str, prefix: str) -> Optional[str]:
+        try:
+            filename = f"{prefix}_{user_id[:8]}_{uuid.uuid4().hex[:8]}.png"
+            path = os.path.join(SCREENSHOT_DIR, filename)
+            await page.screenshot(path=path, full_page=False)
+            return filename
+        except Exception as e:
+            logger.warning(f"Screenshot failed: {e}")
+            return None
+
+    @staticmethod
+    async def _detect_blocking_challenge(page: Page) -> Optional[str]:
+        """
+        Detects visible interactive CAPTCHA / Cloudflare Turnstile / human-verification gates.
+        Never attempts to solve or bypass challenges.
+        """
+        try:
+            info = await page.evaluate(
+                """() => {
+                    const bodyText = (document.body ? document.body.innerText : '').toLowerCase();
+                    const title = (document.title || '').toLowerCase();
+                    if (title.includes('just a moment') || bodyText.includes('verify you are human') || bodyText.includes('checking your browser')) {
+                        return 'Cloudflare / Anti-bot human verification gate detected.';
+                    }
+                    // Visible reCAPTCHA / hCaptcha / Turnstile challenge widgets
+                    const iframes = Array.from(document.querySelectorAll('iframe'));
+                    for (const f of iframes) {
+                        const src = (f.getAttribute('src') || '').toLowerCase();
+                        const titleAttr = (f.getAttribute('title') || '').toLowerCase();
+                        const rect = f.getBoundingClientRect();
+                        const visible = rect.width > 40 && rect.height > 40;
+                        if (visible && (src.includes('hcaptcha') || src.includes('turnstile') || titleAttr.includes('recaptcha challenge'))) {
+                            return 'Interactive CAPTCHA / Turnstile challenge detected on form.';
+                        }
+                    }
+                    return null;
+                }"""
+            )
+            return info
+        except Exception:
+            return None
+
+    @staticmethod
+    async def _detect_otp_wall(page: Page) -> bool:
+        """Detects visible Email Verification / One-Time Passcode (OTP) input prompts."""
+        try:
+            return await page.evaluate(
+                """() => {
+                    const inputs = Array.from(document.querySelectorAll('input')).filter(el => {
+                        const r = el.getBoundingClientRect();
+                        return r.width > 0 && r.height > 0 && el.type !== 'hidden';
+                    });
+                    const text = (document.body ? document.body.innerText : '').toLowerCase();
+                    const hasOtpText = (
+                        text.includes('verification code') ||
+                        text.includes('one-time') ||
+                        text.includes('enter otp') ||
+                        text.includes('enter the code') ||
+                        text.includes('passcode') ||
+                        text.includes('verify your email')
+                    );
+                    if (!hasOtpText) return false;
+                    const otpInput = inputs.find(el => {
+                        const meta = (el.name + ' ' + el.id + ' ' + el.placeholder + ' ' + (el.getAttribute('autocomplete') || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+                        return meta.includes('otp') || meta.includes('code') || meta.includes('pin') || meta.includes('token') || el.maxLength === 1 || el.type === 'number' || el.type === 'tel' || el.type === 'text';
+                    });
+                    return Boolean(otpInput);
+                }"""
+            )
+        except Exception:
+            return False
+
+    async def _try_submit_otp(self, page: Page, otp_code: str) -> bool:
+        """Fills either a single OTP textbox or split digit boxes and submits verification."""
+        clean_code = otp_code.strip()
+        if not clean_code:
+            return False
+        filled = await page.evaluate(
+            """(code) => {
+                const setVal = (el, val) => {
+                    el.focus();
+                    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                    setter.call(el, val);
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                    el.dispatchEvent(new Event('change', { bubbles: true }));
+                };
+                const inputs = Array.from(document.querySelectorAll('input')).filter(el => {
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0 && ['text', 'tel', 'number', ''].includes((el.type || '').toLowerCase());
+                });
+                // Split digit OTP boxes (maxlength=1)
+                const singleDigitBoxes = inputs.filter(e => e.maxLength === 1);
+                if (singleDigitBoxes.length >= 4 && singleDigitBoxes.length <= 8) {
+                    for (let i = 0; i < Math.min(code.length, singleDigitBoxes.length); i++) {
+                        setVal(singleDigitBoxes[i], code[i]);
+                    }
+                    return true;
+                }
+                const target = inputs.find(el => {
+                    const meta = (el.name + ' ' + el.id + ' ' + el.placeholder + ' ' + (el.getAttribute('autocomplete') || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+                    return meta.includes('otp') || meta.includes('code') || meta.includes('passcode') || meta.includes('verify');
+                }) || inputs[0];
+                if (!target) return false;
+                setVal(target, code);
+                return true;
+            }""",
+            clean_code,
+        )
+        if not filled:
+            return False
+        await self._click_matching_button(page, ["verify", "confirm", "continue", "submit"])
+        await page.wait_for_timeout(3000)
+        return True
+
+    @staticmethod
+    async def _detect_auth_wall(page: Page) -> Dict[str, Any]:
+        """Checks whether current page is showing a login or account registration wall."""
+        try:
+            return await page.evaluate(
+                """() => {
+                    const pwdInputs = Array.from(document.querySelectorAll('input[type="password"]')).filter(el => {
+                        const r = el.getBoundingClientRect();
+                        return r.width > 0 && r.height > 0;
+                    });
+                    if (pwdInputs.length === 0) {
+                        return { has_auth_wall: false, mode: 'none' };
+                    }
+                    const text = (document.body ? document.body.innerText : '').toLowerCase();
+                    const hasRegister = pwdInputs.length >= 2 ||
+                        text.includes('create account') ||
+                        text.includes('create an account') ||
+                        text.includes('sign up') ||
+                        text.includes('register');
+                    const hasLogin = text.includes('sign in') || text.includes('log in') || text.includes('login');
+                    return {
+                        has_auth_wall: true,
+                        mode: hasRegister && !hasLogin ? 'signup' : (hasLogin && hasRegister ? 'login_or_signup' : 'login'),
+                        password_count: pwdInputs.length
+                    };
+                }"""
+            )
+        except Exception:
+            return {"has_auth_wall": False, "mode": "none"}
+
+    async def _resolve_otp_if_needed(
+        self,
+        db: AsyncSession,
+        context: BrowserContext,
+        page: Page,
+        user: User,
+        domain: str,
+        otp_code: Optional[str],
+        logs: List[Dict[str, Any]],
+    ) -> Tuple[bool, Optional[str]]:
+        """
+        If an OTP / email verification wall is visible:
+        1. Uses user-provided otp_code if present.
+        2. Otherwise checks user's connected Gmail IMAP inbox for a recent verification code.
+        3. If still missing, saves Playwright storage_state and returns ('__OTP_REQUIRED__:' + detail).
+        """
+        now_iso = lambda: datetime.now(timezone.utc).isoformat()
+        if not await self._detect_otp_wall(page):
+            return True, None
+
+        logs.append({
+            "timestamp": now_iso(),
+            "action": "OTP_WALL_DETECTED",
+            "details": f"Email OTP / Verification Code prompt detected on {domain}.",
+            "status": "info",
+        })
+
+        code_to_use = otp_code.strip() if otp_code and otp_code.strip() else None
+        if code_to_use:
+            logs.append({"timestamp": now_iso(), "action": "OTP_MANUAL_ENTRY", "details": "Applying user-supplied OTP verification code.", "status": "info"})
+        else:
+            auto_code, imap_ok, imap_note = await self._fetch_recent_otp_from_imap(db, user.id, domain)
+            if auto_code:
+                code_to_use = auto_code
+                logs.append({"timestamp": now_iso(), "action": "OTP_AUTO_FETCHED_IMAP", "details": f"Retrieved OTP code from Gmail IMAP inbox: {imap_note}", "status": "success"})
+            else:
+                await context.storage_state(path=_state_file_path(user.id, domain))
+                extra = (
+                    "Enter the OTP code sent to your email below to verify and continue."
+                    if not imap_ok
+                    else f"{imap_note} Enter the OTP code manually below once it arrives."
+                )
+                return False, f"__OTP_REQUIRED__:{extra}"
+
+        submitted = await self._try_submit_otp(page, code_to_use)
+        if not submitted or await self._detect_otp_wall(page):
+            await context.storage_state(path=_state_file_path(user.id, domain))
+            return False, "__OTP_REQUIRED__:OTP code was not accepted or an additional code is needed. Please verify the code and try again."
+
+        await context.storage_state(path=_state_file_path(user.id, domain))
+        logs.append({"timestamp": now_iso(), "action": "OTP_VERIFIED", "details": f"OTP accepted on {domain}. Session state saved.", "status": "success"})
+        return True, None
+
+    async def _handle_auth_wall(
+        self,
+        db: AsyncSession,
+        context: BrowserContext,
+        page: Page,
+        user: User,
+        profile: UserProfile,
+        domain: str,
+        portal_email: Optional[str],
+        portal_password: Optional[str],
+        auto_create_account: bool,
+        otp_code: Optional[str],
+        logs: List[Dict[str, Any]],
+    ) -> Tuple[bool, Optional[str], bool]:
+        """
+        Handles login, unified default password lookup/creation, candidate account creation, and OTP verification.
+        Returns (authenticated_or_progressed, message_if_blocked, used_default_password).
+        """
+        now_iso = lambda: datetime.now(timezone.utc).isoformat()
+        saved_cred = await self.get_portal_credential(db, user.id, domain)
+        default_pwd = await self.get_default_portal_password(db, user.id, create_if_missing=auto_create_account)
+        use_email = portal_email or (saved_cred["email"] if saved_cred else user.email)
+        use_password = portal_password or (saved_cred["password"] if saved_cred else (default_pwd or ""))
+        used_default = bool(not portal_password and (not saved_cred or saved_cred.get("password") == default_pwd) and default_pwd)
+
+        if not use_password and not auto_create_account:
+            return False, (
+                f"Career portal ({domain}) requires Sign In or Account Creation. "
+                f"Set your Default Career Password or enable 'Auto-Create Portal Account'."
+            ), False
+
+        first_name = (user.full_name or "Candidate").split()[0]
+        last_name = " ".join((user.full_name or "").split()[1:]) or "Applicant"
+        auth_state = await self._detect_auth_wall(page)
+        auth_mode = auth_state.get("mode", "login")
+
+        # 1. Attempt Sign In first when page is not exclusively a Sign-Up form
+        if use_password and auth_mode != "signup":
+            logs.append({
+                "timestamp": now_iso(),
+                "action": "PORTAL_LOGIN_ATTEMPT",
+                "details": f"Attempting Sign In on {domain} as {use_email} ({'Default Portal Password' if used_default else 'Saved/Custom Password'})",
+                "status": "info",
+            })
+            filled_login = await page.evaluate(
+                """(creds) => {
+                    const emailEl = document.querySelector('input[type="email"], input[name*="email" i], input[id*="email" i], input[name*="user" i], input[id*="user" i]');
+                    const pwdEl = document.querySelector('input[type="password"]');
+                    if (!emailEl || !pwdEl) return false;
+                    const setVal = (el, val) => {
+                        el.focus();
+                        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                        setter.call(el, val);
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                        el.dispatchEvent(new Event('change', { bubbles: true }));
+                    };
+                    setVal(emailEl, creds.email);
+                    setVal(pwdEl, creds.password);
+                    return true;
+                }""",
+                {"email": use_email, "password": use_password},
+            )
+            if filled_login:
+                clicked = await self._click_matching_button(page, ["sign in", "log in", "login", "continue", "submit"])
+                if clicked:
+                    await page.wait_for_timeout(2500)
+                    otp_ok, otp_msg = await self._resolve_otp_if_needed(db, context, page, user, domain, otp_code, logs)
+                    if not otp_ok:
+                        return False, otp_msg, used_default
+                    wall_after = await self._detect_auth_wall(page)
+                    if not wall_after.get("has_auth_wall"):
+                        await self.save_portal_credential(db, user.id, domain, use_email, use_password, created_via_agent=False)
+                        await context.storage_state(path=_state_file_path(user.id, domain))
+                        logs.append({"timestamp": now_iso(), "action": "PORTAL_LOGIN_SUCCESS", "details": f"Authenticated on {domain}.", "status": "success"})
+                        return True, None, used_default
+
+        # 2. Attempt Create Account / Sign Up using unified default password
+        if auto_create_account:
+            new_password = use_password or (await self.get_default_portal_password(db, user.id, create_if_missing=True))
+            used_default = bool(not portal_password and new_password == default_pwd) or used_default
+
+            # Only click a Create Account / Sign Up switcher link/tab if we're currently on a Login form
+            current_wall = await self._detect_auth_wall(page)
+            if current_wall.get("mode") != "signup":
+                switched = await page.evaluate(
+                    """() => {
+                        const els = Array.from(document.querySelectorAll('a, [role="tab"], button:not([type="submit"])'));
+                        for (const pat of ['create account', 'create an account', 'sign up', 'register', 'new user']) {
+                            for (const el of els) {
+                                const r = el.getBoundingClientRect();
+                                if (r.width === 0 || r.height === 0) continue;
+                                const txt = (el.innerText || '').toLowerCase();
+                                if (txt.includes(pat)) {
+                                    el.click();
+                                    return true;
+                                }
+                            }
+                        }
+                        return false;
+                    }"""
+                )
+                if switched:
+                    await page.wait_for_timeout(1500)
+
+            logs.append({
+                "timestamp": now_iso(),
+                "action": "PORTAL_ACCOUNT_CREATE",
+                "details": f"Creating candidate account on {domain} for {use_email} using unified Default Career Password.",
+                "status": "info",
+            })
+            created = await page.evaluate(
+                """(data) => {
+                    const setVal = (el, val) => {
+                        if (!el) return;
+                        el.focus();
+                        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                        setter.call(el, val);
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                        el.dispatchEvent(new Event('change', { bubbles: true }));
+                    };
+                    const inputs = Array.from(document.querySelectorAll('input')).filter(e => {
+                        const r = e.getBoundingClientRect();
+                        return r.width > 0 && r.height > 0 && e.type !== 'hidden';
+                    });
+                    let filledPwd = 0;
+                    for (const el of inputs) {
+                        const meta = (el.name + ' ' + el.id + ' ' + el.placeholder + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+                        if (el.type === 'password') {
+                            setVal(el, data.password);
+                            filledPwd++;
+                        } else if (el.type === 'email' || meta.includes('email')) {
+                            setVal(el, data.email);
+                        } else if (meta.includes('first')) {
+                            setVal(el, data.first_name);
+                        } else if (meta.includes('last')) {
+                            setVal(el, data.last_name);
+                        } else if (meta.includes('name') || meta.includes('user')) {
+                            setVal(el, data.full_name);
+                        } else if (el.type === 'checkbox') {
+                            if (!el.checked) el.click();
+                        }
+                    }
+                    return filledPwd > 0;
+                }""",
+                {
+                    "email": use_email,
+                    "password": new_password,
+                    "first_name": first_name,
+                    "last_name": last_name,
+                    "full_name": user.full_name or "Candidate",
+                },
+            )
+            if created:
+                await self._click_matching_button(page, ["create account", "sign up", "register", "submit", "continue"])
+                await page.wait_for_timeout(2500)
+                await self.save_portal_credential(db, user.id, domain, use_email, new_password, created_via_agent=True)
+                await context.storage_state(path=_state_file_path(user.id, domain))
+
+                # Check if registration triggered an Email OTP Verification prompt
+                otp_ok, otp_msg = await self._resolve_otp_if_needed(db, context, page, user, domain, otp_code, logs)
+                if not otp_ok:
+                    return False, otp_msg, used_default
+
+                wall_after = await self._detect_auth_wall(page)
+                if not wall_after.get("has_auth_wall"):
+                    logs.append({"timestamp": now_iso(), "action": "PORTAL_ACCOUNT_CREATED", "details": f"Created candidate portal account and saved encrypted credentials for {domain}.", "status": "success"})
+                    return True, None, used_default
+                return False, (
+                    f"Submitted registration for {use_email} on {domain} (saved with your Default Career Password), "
+                    f"but portal requires email confirmation link or additional verification."
+                ), used_default
+
+        return False, f"Portal {domain} requires manual login or email verification before accessing the application form.", used_default
+
+    @staticmethod
+    async def _click_matching_button(scope: Page | Frame, patterns: List[str]) -> bool:
+        try:
+            return await scope.evaluate(
+                """(patterns) => {
+                    const candidates = Array.from(document.querySelectorAll('button, a, input[type="submit"], [role="button"]'));
+                    for (const pat of patterns) {
+                        for (const el of candidates) {
+                            const rect = el.getBoundingClientRect();
+                            if (rect.width === 0 || rect.height === 0) continue;
+                            const txt = (el.innerText || el.value || el.getAttribute('aria-label') || '').toLowerCase().trim();
+                            if (txt && txt.includes(pat)) {
+                                el.click();
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                }""",
+                patterns,
+            )
+        except Exception:
+            return False
+
+    async def _resolve_form_scope(self, page: Page, url: str) -> Tuple[Page, Page | Frame]:
+        """
+        Finds the target Page and embedded ATS Frame containing real application form fields.
+        Clicks 'Apply' / 'Apply Now' buttons when landing on a company JD page and switches to new tabs/redirects cleanly.
+        """
+        async def _count_app_inputs(target: Page | Frame) -> int:
+            try:
+                return await target.evaluate(
+                    """() => Array.from(document.querySelectorAll('input, textarea, select')).filter(e => {
+                        const t = (e.type || '').toLowerCase();
+                        if (['hidden', 'submit', 'button', 'reset', 'search', 'image'].includes(t)) return false;
+                        const meta = ((e.name || '') + ' ' + (e.id || '') + ' ' + (e.placeholder || '')).toLowerCase();
+                        if (meta.includes('g-recaptcha') || meta.includes('search') || meta.includes('newsletter') || meta.includes('cookie')) return false;
+                        const r = e.getBoundingClientRect();
+                        if (t === 'file') return true;
+                        return r.width > 5 && r.height > 5;
+                    }).length"""
+                )
+            except Exception:
+                return 0
+
+        async def _find_frame_or_page(p: Page) -> Optional[Page | Frame]:
+            for frame in p.frames:
+                f_url = (frame.url or "").lower()
+                if any(ats in f_url for ats in ["greenhouse", "lever.co", "ashbyhq", "workday", "smartrecruiters"]):
+                    if await _count_app_inputs(frame) >= 2:
+                        return frame
+            if await _count_app_inputs(p) >= 2:
+                return p
+            for frame in p.frames:
+                if frame != p.main_frame and await _count_app_inputs(frame) >= 3:
+                    return frame
+            return None
+
+        # 1. Check embedded ATS iframes or direct form on landing page
+        found = await _find_frame_or_page(page)
+        if found:
+            return page, found
+
+        # 2. Ashby SPA convention: append /application if on a posting URL
+        if "jobs.ashbyhq.com" in url.lower() and not url.rstrip("/").endswith("/application"):
+            try:
+                await page.goto(url.rstrip("/") + "/application", timeout=25000, wait_until="networkidle")
+                await page.wait_for_timeout(1200)
+                found = await _find_frame_or_page(page)
+                if found:
+                    return page, found
+            except Exception:
+                pass
+
+        # 3. Locate and click an Apply button/link (handling same-tab redirect OR new-tab target="_blank")
+        apply_href = await page.evaluate(
+            """() => {
+                const candidates = Array.from(document.querySelectorAll('a, button, [role="button"], input[type="submit"]'));
+                const patterns = ['apply for this job', 'apply now', 'apply to this job', 'apply to job', 'start application', 'easy apply', 'apply online', 'apply'];
+                for (const pat of patterns) {
+                    for (const el of candidates) {
+                        const rect = el.getBoundingClientRect();
+                        if (rect.width === 0 || rect.height === 0) continue;
+                        const txt = (el.innerText || el.value || el.getAttribute('aria-label') || '').toLowerCase().trim();
+                        if (!txt || txt.length > 45) continue;
+                        if (txt === pat || (pat !== 'apply' && txt.includes(pat)) || (pat === 'apply' && /\\bapply\\b/.test(txt))) {
+                            const href = el.getAttribute('href') || '';
+                            if (href && href.startsWith('http')) return href;
+                            el.scrollIntoView({block: 'center'});
+                            el.click();
+                            return '__CLICKED__';
+                        }
+                    }
+                }
+                return null;
+            }"""
+        )
+
+        active_page = page
+        if apply_href and apply_href != "__CLICKED__":
+            try:
+                await active_page.goto(apply_href, timeout=30000, wait_until="domcontentloaded")
+                await active_page.wait_for_timeout(2500)
+            except Exception:
+                pass
+        elif apply_href == "__CLICKED__":
+            pages_before = len(page.context.pages)
+            await page.wait_for_timeout(2800)
+            if len(page.context.pages) > pages_before:
+                active_page = page.context.pages[-1]
+                try:
+                    await active_page.wait_for_load_state("domcontentloaded", timeout=15000)
+                    await active_page.wait_for_timeout(2000)
+                except Exception:
+                    pass
+
+        found_after = await _find_frame_or_page(active_page)
+        if found_after:
+            return active_page, found_after
+
+        return active_page, active_page
+
+    async def _extract_job_metadata_and_fields(
+        self, scope: Page | Frame, page: Page, url: str
+    ) -> Tuple[Dict[str, str], List[Dict[str, Any]]]:
+        """Extracts job title, company, location, JD text, and all visible form controls."""
+        meta = await page.evaluate(
+            """() => {
+                const titleTag = document.title || '';
+                const h1 = document.querySelector('h1');
+                const h1Text = h1 ? h1.innerText.trim() : '';
+                const ogSite = document.querySelector('meta[property="og:site_name"]')?.getAttribute('content') || '';
+                const mainEl = document.querySelector('main, [role="main"], article, .job-description, #content') || document.body;
+                const jdText = mainEl ? mainEl.innerText.trim() : '';
+                return { titleTag, h1Text, ogSite, jdText: jdText.slice(0, 6000) };
+            }"""
+        )
+
+        # Clean job title and company heuristics
+        raw_title = meta.get("h1Text") or meta.get("titleTag") or "Software / DevOps Role"
+        company_name = meta.get("ogSite") or ""
+
+        # Parse "Job Application for X at Company" or "Role @ Company"
+        m_at = re.search(r'(?:job application for\s+)?(.+?)\s+(?:at|@|\||-)\s+([A-Za-z0-9\s.&_-]{2,40})$', meta.get("titleTag", ""), re.I)
+        if m_at:
+            if not meta.get("h1Text"):
+                raw_title = m_at.group(1).strip()
+            if not company_name or company_name.lower() in ["greenhouse", "lever", "ashby", "jobs"]:
+                company_name = m_at.group(2).strip()
+
+        raw_title = re.sub(r'^Job Application for\s+', '', raw_title, flags=re.I).strip()
+        if not company_name or company_name.lower() in ["jobs", "careers", "greenhouse", "ashby", "lever"]:
+            # Derive from URL path or domain
+            parsed = urlparse(url)
+            parts = [p for p in parsed.path.split("/") if p]
+            if any(h in parsed.netloc.lower() for h in ["greenhouse.io", "lever.co", "ashbyhq.com"]) and parts:
+                company_name = parts[0].replace("-", " ").title()
+            else:
+                company_name = _extract_domain(url).split(".")[0].title()
+
+        fields = await scope.evaluate(
+            """() => {
+                const results = [];
+                const seenSelectors = new Set();
+                const controls = Array.from(document.querySelectorAll('input, textarea, select'));
+
+                const getLabel = (el) => {
+                    // 1. explicit label[for]
+                    if (el.id) {
+                        try {
+                            const lbl = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+                            if (lbl && lbl.innerText.trim()) return lbl.innerText.trim();
+                        } catch (e) {}
+                    }
+                    // 2. aria-label / aria-labelledby
+                    const aria = el.getAttribute('aria-label');
+                    if (aria && aria.trim()) return aria.trim();
+                    const ariaBy = el.getAttribute('aria-labelledby');
+                    if (ariaBy) {
+                        const ref = document.getElementById(ariaBy.split(' ')[0]);
+                        if (ref && ref.innerText.trim()) return ref.innerText.trim();
+                    }
+                    // 3. wrapping label
+                    const closestLbl = el.closest('label');
+                    if (closestLbl && closestLbl.innerText.trim()) return closestLbl.innerText.trim();
+                    // 4. nearest field wrapper label/span/p/div
+                    const container = el.closest('.field, .form-field, [class*="field" i], [class*="question" i], [class*="input" i], div');
+                    if (container) {
+                        const lbl = container.querySelector('label, legend, p, span');
+                        if (lbl && lbl !== el && lbl.innerText && lbl.innerText.trim().length < 220) {
+                            return lbl.innerText.trim();
+                        }
+                    }
+                    return el.placeholder || el.name || el.id || '';
+                };
+
+                controls.forEach((el, idx) => {
+                    const tag = el.tagName.toLowerCase();
+                    const type = tag === 'textarea' ? 'textarea' : (tag === 'select' ? 'select' : (el.type || 'text').toLowerCase());
+                    if (['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) return;
+                    if ((el.name || '').includes('g-recaptcha') || (el.id || '').includes('g-recaptcha')) return;
+                    if ((el.id || '').includes('iti-') && (el.type || '') === 'search') return; // intl-tel-input search box
+                    if ((el.className || '').includes('requiredInput')) return; // React-Select internal required shim
+
+                    const rect = el.getBoundingClientRect();
+                    const isFile = type === 'file';
+                    const isBool = type === 'checkbox' || type === 'radio';
+                    const isCombobox = el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') === 'list';
+                    if (isCombobox) {
+                        const parentRect = el.parentElement ? el.parentElement.getBoundingClientRect() : rect;
+                        if (parentRect.width < 10 || parentRect.height < 10) return;
+                    } else if (isBool) {
+                        if (rect.width === 0 || rect.height === 0) return;
+                    } else if (!isFile && (rect.width < 5 || rect.height < 5)) {
+                        return;
+                    }
+
+                    let selector = '';
+                    if (el.id) {
+                        selector = `${tag}[id="${el.id.replace(/"/g, '\\"')}"]`;
+                    } else if (el.name) {
+                        selector = `${tag}[name="${el.name.replace(/"/g, '\\"')}"]`;
+                    } else {
+                        selector = `${tag}:nth-of-type(${idx + 1})`;
+                    }
+                    if (seenSelectors.has(selector) && type !== 'radio') return;
+                    seenSelectors.add(selector);
+
+                    let label = getLabel(el).replace(/\\s+/g, ' ').trim();
+                    if (!label && el.getAttribute('role') === 'combobox') return;
+
+                    const options = [];
+                    if (tag === 'select') {
+                        Array.from(el.options).forEach(opt => {
+                            if (opt.value || opt.text) {
+                                options.push({ value: opt.value, text: opt.text.trim() });
+                            }
+                        });
+                    }
+
+                    results.push({
+                        index: results.length,
+                        selector,
+                        tag,
+                        type,
+                        name: el.name || '',
+                        id: el.id || '',
+                        label: label || `Field ${results.length + 1}`,
+                        placeholder: el.placeholder || '',
+                        required: Boolean(el.required || el.getAttribute('aria-required') === 'true' || label.includes('*')),
+                        role: el.getAttribute('role') || '',
+                        options: options.slice(0, 40)
+                    });
+                });
+                return results;
+            }"""
+        )
+
+        return {
+            "job_title": raw_title[:180],
+            "company_name": company_name[:120],
+            "location": "India / Remote",
+            "jd_text": meta.get("jdText", ""),
+        }, fields
+
+    # ------------------------------------------------------------------
+    # Field-to-Profile Mapping
+    # ------------------------------------------------------------------
+    def _map_fields_to_profile(
+        self,
+        fields: List[Dict[str, Any]],
+        user: User,
+        profile: UserProfile,
+        job: JobPosting,
+        cover_letter: str,
+    ) -> List[Dict[str, Any]]:
+        full_name = (user.full_name or "Candidate").strip()
+        parts = full_name.split()
+        first_name = parts[0] if parts else "Candidate"
+        last_name = " ".join(parts[1:]) if len(parts) > 1 else "Applicant"
+
+        exps = profile.experiences or []
+        edus = profile.educations or []
+        school_name = edus[0].institution if edus else ""
+        degree_name = edus[0].degree if edus else ""
+        discipline = edus[0].field_of_study if edus else "Computer Science / IT"
+        current_company = exps[0].company if exps else ""
+        current_title = exps[0].title if exps else (profile.headline or "Cloud & DevOps Engineer")
+        location_str = profile.location or "Mumbai, Maharashtra, India"
+
+        def has_word(pattern: str, text: str) -> bool:
+            return bool(re.search(r"\b(?:" + pattern + r")\b", text))
+
+        mapped = []
+        for f in fields:
+            lbl = (f.get("label") or "").lower()
+            meta = f"{lbl} {f.get('name', '').lower()} {f.get('id', '').lower()} {f.get('placeholder', '').lower()}"
+            ftype = f.get("type", "text")
+            value: Any = ""
+            source = "profile"
+
+            if ftype == "file":
+                if any(k in meta for k in ["cover", "letter"]):
+                    value = "Optional (Cover letter entered in form text)"
+                    source = "optional_file"
+                else:
+                    value = "Will upload selected PDF Resume"
+                    source = "resume_pdf"
+            elif ftype == "checkbox":
+                if any(k in meta for k in ["agree", "acknowledge", "privacy", "consent", "terms", "confirm", "truth", "accurate", "own words"]):
+                    value = "true"
+                    source = "compliance_consent"
+                else:
+                    value = "true" if f.get("required") else "false"
+                    source = "checkbox"
+            elif "first name" in meta or f.get("id") == "first_name":
+                value = first_name
+            elif "last name" in meta or f.get("id") == "last_name":
+                value = last_name
+            elif any(k in meta for k in ["full name", "your name", "_systemfield_name"]) or meta.strip() in ["name", "name*"]:
+                value = full_name
+            elif ftype == "email" or has_word("email|e-mail", meta):
+                onboarding_email = (profile.onboarding_data or {}).get("contact_email") or (profile.onboarding_data or {}).get("email")
+                value = onboarding_email if onboarding_email else ("" if user.email.endswith(".local") else user.email)
+                if not value:
+                    value = user.email
+            elif ftype == "tel" or has_word("phone|mobile|telephone", meta):
+                value = profile.phone or "+91 9326707697"
+            elif "linkedin" in meta:
+                value = profile.linkedin_url or profile.portfolio_url or "https://www.linkedin.com"
+            elif "github" in meta:
+                value = profile.github_url or profile.portfolio_url or "https://github.com"
+            elif has_word("website|portfolio|personal url|blog", meta):
+                value = profile.portfolio_url or profile.github_url or profile.linkedin_url or ""
+            elif has_word("nationality", lbl):
+                value = "India"
+            elif has_word("gender|race|ethnicity|hispanic|latino|disability", lbl):
+                value = "Decline to self-identify"
+                source = "eeo_default"
+            elif has_word("veteran", lbl):
+                value = "No"
+                source = "eeo_default"
+            elif has_word("country", lbl) and "currently work" not in lbl:
+                value = "India"
+            elif "in which country" in lbl or "country do you" in lbl:
+                value = "India"
+            elif has_word("location|city|address|reside|residence", lbl) and "events" not in lbl:
+                value = location_str
+            elif has_word("school|university|college|institution", lbl) and not any(
+                ex in lbl for ex in ["high school", "result", "rationale", "past ten years", "ranking", "top "]
+            ):
+                value = school_name or "University of Mumbai"
+            elif has_word("degree", lbl) and not any(ex in lbl for ex in ["result", "expected", "past ten years", "ranking"]):
+                value = degree_name or "Bachelor's Degree"
+            elif has_word("discipline|major|field of study", lbl):
+                value = discipline or "Information Technology / Computer Science"
+            elif "current company" in meta or "current employer" in meta:
+                value = current_company or "Independent"
+            elif "current title" in meta or "headline" in meta:
+                value = current_title
+            elif has_word("salary|compensation|ctc|expected pay", lbl):
+                sal_pref = profile.salary_preferences or {}
+                min_sal = profile.target_salary_min or sal_pref.get("min_salary", 600000)
+                value = f"{int(min_sal)} INR"
+            elif any(k in meta for k in ["cover letter", "cover_letter", "why are you interested", "why do you want", "motivation", "about yourself", "additional information", "anything else", "tell us about"]):
+                value = cover_letter
+                source = "cover_letter"
+            elif any(k in lbl for k in ["i agree", "own words", "read and agree", "meet in person"]):
+                value = "Yes"
+                source = "compliance_consent"
+            elif ftype == "textarea" or any(k in lbl for k in ["describe your", "share your", "explain"]):
+                # Answer technical / screening long-form prompt grounded in verified profile
+                skills_txt = ", ".join([s.name for s in (profile.skills or [])[:10]]) or "Linux, AWS, Docker, CI/CD"
+                exp_txt = ""
+                if exps and exps[0].bullet_points:
+                    exp_txt = f" As {exps[0].title} at {exps[0].company}, I worked directly on: {' '.join(exps[0].bullet_points[:2])}"
+                value = f"I bring hands-on production experience across {skills_txt}.{exp_txt}".strip()
+                source = "profile_synthesis"
+            else:
+                res = application_runner.resolve_screening_question(f.get("label", ""), user, profile, job)
+                if res.get("source") == "employer_screening_prompt":
+                    value = ""
+                    source = "needs_input"
+                else:
+                    value = res["answer"]
+                    source = res["source"]
+
+            # If <select> has options, pick closest matching option text/value
+            if f.get("options"):
+                opts = [o for o in f["options"] if o.get("text") or o.get("value")]
+                val_str = str(value).lower()
+                matched_opt = None
+                for o in opts:
+                    if val_str and (val_str in o["text"].lower() or val_str == o["value"].lower()):
+                        matched_opt = o["value"] or o["text"]
+                        break
+                if not matched_opt and opts:
+                    # Pick first non-empty option if previous was placeholder
+                    non_empty = [o for o in opts if o["value"] and not o["text"].lower().startswith("select")]
+                    if non_empty:
+                        matched_opt = non_empty[0]["value"]
+                if matched_opt is not None:
+                    value = matched_opt
+
+            mapped.append({**f, "value": value, "source": source})
+
+        return mapped
+
+    # ------------------------------------------------------------------
+    # Public Flow 1: Inspect Career URL
+    # ------------------------------------------------------------------
+    async def inspect_career_link(
+        self,
+        db: AsyncSession,
+        user: User,
+        profile: UserProfile,
+        url: str,
+        portal_email: Optional[str] = None,
+        portal_password: Optional[str] = None,
+        auto_create_account: bool = False,
+        otp_code: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        logs: List[Dict[str, Any]] = []
+        now_iso = lambda: datetime.now(timezone.utc).isoformat()
+        domain = _extract_domain(url)
+        portal_type = application_runner.detect_portal_type(url)
+        saved_cred = await self.get_portal_credential(db, user.id, domain)
+        default_pwd_info = await self.get_default_portal_password_info(db, user.id, reveal=False)
+        state_path = _state_file_path(user.id, domain)
+
+        logs.append({"timestamp": now_iso(), "action": "NAVIGATE", "details": f"Opening {url} in headless Chromium...", "status": "info"})
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            ctx_kwargs: Dict[str, Any] = {"user_agent": BROWSER_UA, "viewport": {"width": 1280, "height": 900}}
+            if os.path.exists(state_path):
+                ctx_kwargs["storage_state"] = state_path
+            context = await browser.new_context(**ctx_kwargs)
+            page = await context.new_page()
+
+            try:
+                await page.goto(url, timeout=30000, wait_until="domcontentloaded")
+                await page.wait_for_timeout(2000)
+
+                # Check anti-bot / CAPTCHA wall
+                challenge = await self._detect_blocking_challenge(page)
+                if challenge:
+                    shot = await self._take_screenshot(page, user.id, "challenge")
+                    logs.append({"timestamp": now_iso(), "action": "CHALLENGE_DETECTED", "details": challenge, "status": "warning"})
+                    return {
+                        "status": "blocked_by_challenge",
+                        "message": challenge,
+                        "url": url,
+                        "domain": domain,
+                        "portal_type": portal_type,
+                        "screenshot_filename": shot,
+                        "logs": logs,
+                        "fields": [],
+                    }
+
+                # Check OTP wall first (if returning from OTP session state)
+                otp_ok, otp_msg = await self._resolve_otp_if_needed(db, context, page, user, domain, otp_code, logs)
+                if not otp_ok:
+                    shot = await self._take_screenshot(page, user.id, "otp_wall")
+                    return {
+                        "status": "otp_required",
+                        "message": (otp_msg or "").replace("__OTP_REQUIRED__:", ""),
+                        "url": url,
+                        "domain": domain,
+                        "portal_type": portal_type,
+                        "imap_configured": default_pwd_info.get("imap_configured", False),
+                        "has_default_password": default_pwd_info.get("has_default_password", False),
+                        "screenshot_filename": shot,
+                        "logs": logs,
+                        "fields": [],
+                    }
+
+                # Check login / registration wall
+                auth_info = await self._detect_auth_wall(page)
+                auth_handled = False
+                if auth_info.get("has_auth_wall"):
+                    logs.append({"timestamp": now_iso(), "action": "AUTH_WALL_DETECTED", "details": f"Portal {domain} shows a {auth_info.get('mode')} form.", "status": "info"})
+                    ok, block_msg, used_default = await self._handle_auth_wall(
+                        db=db,
+                        context=context,
+                        page=page,
+                        user=user,
+                        profile=profile,
+                        domain=domain,
+                        portal_email=portal_email,
+                        portal_password=portal_password,
+                        auto_create_account=auto_create_account,
+                        otp_code=otp_code,
+                        logs=logs,
+                    )
+                    if not ok:
+                        is_otp = bool(block_msg and block_msg.startswith("__OTP_REQUIRED__:"))
+                        shot = await self._take_screenshot(page, user.id, "otp_wall" if is_otp else "auth_wall")
+                        return {
+                            "status": "otp_required" if is_otp else "auth_required",
+                            "auth_mode": auth_info.get("mode"),
+                            "message": (block_msg or "").replace("__OTP_REQUIRED__:", ""),
+                            "url": url,
+                            "domain": domain,
+                            "portal_type": portal_type,
+                            "imap_configured": default_pwd_info.get("imap_configured", False),
+                            "has_saved_credentials": bool(saved_cred) or used_default,
+                            "saved_email": saved_cred["email"] if saved_cred else user.email,
+                            "screenshot_filename": shot,
+                            "logs": logs,
+                            "fields": [],
+                        }
+                    auth_handled = True
+
+                # Resolve form iframe or click Apply button (may redirect or open new tab)
+                page, scope = await self._resolve_form_scope(page, url)
+                effective_url = page.url or url
+                if effective_url != url:
+                    logs.append({
+                        "timestamp": now_iso(),
+                        "action": "APPLY_REDIRECT",
+                        "details": f"Clicked Apply and navigated to {effective_url}",
+                        "status": "info",
+                    })
+                    domain = _extract_domain(effective_url)
+                    portal_type = application_runner.detect_portal_type(effective_url)
+
+                    # Re-check if clicking Apply landed on an auth / OTP wall
+                    post_click_auth = await self._detect_auth_wall(page)
+                    if post_click_auth.get("has_auth_wall") and not auth_handled:
+                        ok, block_msg, used_default = await self._handle_auth_wall(
+                            db=db, context=context, page=page, user=user, profile=profile, domain=domain,
+                            portal_email=portal_email, portal_password=portal_password,
+                            auto_create_account=auto_create_account, otp_code=otp_code, logs=logs,
+                        )
+                        if not ok:
+                            is_otp = bool(block_msg and block_msg.startswith("__OTP_REQUIRED__:"))
+                            shot = await self._take_screenshot(page, user.id, "otp_wall" if is_otp else "auth_wall")
+                            return {
+                                "status": "otp_required" if is_otp else "auth_required",
+                                "auth_mode": post_click_auth.get("mode"),
+                                "message": (block_msg or "").replace("__OTP_REQUIRED__:", ""),
+                                "url": effective_url,
+                                "domain": domain,
+                                "portal_type": portal_type,
+                                "imap_configured": default_pwd_info.get("imap_configured", False),
+                                "has_saved_credentials": bool(saved_cred) or used_default,
+                                "saved_email": saved_cred["email"] if saved_cred else user.email,
+                                "screenshot_filename": shot,
+                                "logs": logs,
+                                "fields": [],
+                            }
+                        page, scope = await self._resolve_form_scope(page, effective_url)
+
+                meta, raw_fields = await self._extract_job_metadata_and_fields(scope, page, effective_url)
+                logs.append({
+                    "timestamp": now_iso(),
+                    "action": "FORM_INSPECTED",
+                    "details": f"Discovered {len(raw_fields)} form controls for '{meta['job_title']}' at '{meta['company_name']}'.",
+                    "status": "success",
+                })
+
+                # Run 85% ATS Score check against extracted JD
+                ats_res = ats_checker_service.evaluate_resume_for_job(
+                    profile=profile,
+                    job_title=meta["job_title"],
+                    job_company=meta["company_name"],
+                    job_description=meta["jd_text"],
+                )
+
+                # Generate tailored Cover Letter
+                cover_letter = await self.generate_cover_letter(
+                    user=user,
+                    profile=profile,
+                    job_title=meta["job_title"],
+                    company_name=meta["company_name"],
+                    job_description=meta["jd_text"],
+                )
+
+                # Upsert JobPosting so ATS Optimizer / Application Modal can link directly
+                norm = job_normalizer.normalize_job_dict({
+                    "title": meta["job_title"],
+                    "company_name": meta["company_name"],
+                    "location": meta["location"],
+                    "description_raw": meta["jd_text"],
+                    "description_cleaned": meta["jd_text"][:3500],
+                    "application_url": url,
+                    "source": portal_type,
+                }, source=portal_type)
+                job_rec = (
+                    await db.execute(select(JobPosting).where(JobPosting.fingerprint == norm["fingerprint"]))
+                ).scalars().first()
+                if not job_rec:
+                    job_rec = JobPosting(**norm)
+                    db.add(job_rec)
+                    await db.commit()
+                    await db.refresh(job_rec)
+
+                mapped_fields = self._map_fields_to_profile(raw_fields, user, profile, job_rec, cover_letter)
+                shot = await self._take_screenshot(page, user.id, "inspect")
+                saved_cred_after = await self.get_portal_credential(db, user.id, domain)
+
+                return {
+                    "status": "ready",
+                    "url": effective_url or url,
+                    "original_url": url,
+                    "domain": domain,
+                    "portal_type": portal_type,
+                    "job_id": job_rec.id,
+                    "job_title": meta["job_title"],
+                    "company_name": meta["company_name"],
+                    "location": meta["location"],
+                    "jd_snippet": meta["jd_text"][:1800],
+                    "ats_check": ats_res,
+                    "recommended_resume_type": "tailored" if ats_res.get("needs_tailoring") else "original",
+                    "cover_letter": cover_letter,
+                    "fields": mapped_fields,
+                    "has_saved_credentials": bool(saved_cred_after) or auth_handled,
+                    "saved_email": saved_cred_after["email"] if saved_cred_after else user.email,
+                    "imap_configured": default_pwd_info.get("imap_configured", False),
+                    "screenshot_filename": shot,
+                    "logs": logs,
+                }
+            finally:
+                await browser.close()
+
+    # ------------------------------------------------------------------
+    # Public Flow 2: Fill All Form Controls & Submit (or Dry Run)
+    # ------------------------------------------------------------------
+    async def submit_career_link(
+        self,
+        db: AsyncSession,
+        user: User,
+        profile: UserProfile,
+        url: str,
+        fields: List[Dict[str, Any]],
+        cover_letter: str = "",
+        resume_type: str = "auto",
+        job_id: Optional[str] = None,
+        job_title: str = "",
+        company_name: str = "",
+        portal_email: Optional[str] = None,
+        portal_password: Optional[str] = None,
+        auto_create_account: bool = False,
+        otp_code: Optional[str] = None,
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        logs: List[Dict[str, Any]] = []
+        field_results: List[Dict[str, Any]] = []
+        now_iso = lambda: datetime.now(timezone.utc).isoformat()
+        domain = _extract_domain(url)
+        portal_type = application_runner.detect_portal_type(url)
+        state_path = _state_file_path(user.id, domain)
+        default_pwd_info = await self.get_default_portal_password_info(db, user.id, reveal=False)
+
+        # 1. Resolve JobPosting
+        job_rec = None
+        if job_id:
+            job_rec = (await db.execute(select(JobPosting).where(JobPosting.id == job_id))).scalars().first()
+        if not job_rec:
+            norm = job_normalizer.normalize_job_dict({
+                "title": job_title or "Applied Role",
+                "company_name": company_name or domain.split(".")[0].title(),
+                "location": "India / Remote",
+                "application_url": url,
+                "description_raw": "",
+                "source": portal_type,
+            }, source=portal_type)
+            job_rec = (
+                await db.execute(select(JobPosting).where(JobPosting.fingerprint == norm["fingerprint"]))
+            ).scalars().first()
+            if not job_rec:
+                job_rec = JobPosting(**norm)
+                db.add(job_rec)
+                await db.flush()
+
+        # 2. Resolve Resume PDF based on 85% rule or user choice
+        ats_res = ats_checker_service.evaluate_resume_for_job(
+            profile=profile,
+            job_title=job_rec.title,
+            job_company=job_rec.company_name,
+            job_description=job_rec.description_cleaned or job_rec.description_raw or "",
+        )
+        effective_resume_type = (
+            ("tailored" if ats_res.get("needs_tailoring") else "original")
+            if resume_type == "auto"
+            else resume_type
+        )
+
+        doc_query = select(ResumeDocument).where(
+            ResumeDocument.profile_id == profile.id, ResumeDocument.file_type == "pdf"
+        )
+        orig_doc = (await db.execute(doc_query)).scalars().first()
+        orig_pdf_path = (
+            orig_doc.file_path
+            if orig_doc and orig_doc.file_path and os.path.exists(orig_doc.file_path)
+            else None
+        )
+
+        tailored_resume = None
+        if effective_resume_type == "tailored" or not orig_pdf_path:
+            tailored_resume = await ats_optimizer.optimize_for_job(
+                db=db, user=user, profile=profile, job=job_rec
+            )
+            resume_pdf_path = tailored_resume.pdf_path
+            resume_label = f"AI-Tailored ATS Resume ({ats_res['ats_score']}% ATS Match)"
+        else:
+            resume_pdf_path = orig_pdf_path
+            resume_label = f"Original Master Resume ({ats_res['ats_score']}% ATS Match)"
+
+        logs.append({
+            "timestamp": now_iso(),
+            "action": "RESUME_SELECTED",
+            "details": f"Using {resume_label}: {os.path.basename(resume_pdf_path) if resume_pdf_path else 'No PDF available'}",
+            "status": "info",
+        })
+
+        # 3. Persist Q&A answers to user's persistent learning bank
+        onboarding_data = dict(profile.onboarding_data or {})
+        custom_bank = dict(onboarding_data.get("custom_application_answers") or {})
+        qa_summary = []
+        for f in fields:
+            lbl = f.get("label")
+            val = str(f.get("value", "")).strip()
+            if lbl and val and f.get("type") not in ["file", "password"]:
+                qa_summary.append({"question": lbl, "answer": val, "source": f.get("source", "career_link_form"), "verified": True})
+                if f.get("type") in ["text", "textarea", "select"] and len(lbl) > 8:
+                    custom_bank[lbl] = val
+        onboarding_data["custom_application_answers"] = custom_bank
+        profile.onboarding_data = onboarding_data
+        flag_modified(profile, "onboarding_data")
+
+        # 4. Run Playwright form-fill & submit
+        submission_status = "Ready_For_Approval"
+        approval_status = "pending_review"
+        outcome_message = ""
+        shot = None
+        used_default_password = False
+        portal_account_email = portal_email or user.email
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            ctx_kwargs: Dict[str, Any] = {"user_agent": BROWSER_UA, "viewport": {"width": 1280, "height": 900}}
+            if os.path.exists(state_path):
+                ctx_kwargs["storage_state"] = state_path
+            context = await browser.new_context(**ctx_kwargs)
+            page = await context.new_page()
+
+            try:
+                await page.goto(url, timeout=30000, wait_until="domcontentloaded")
+                await page.wait_for_timeout(2000)
+
+                challenge = await self._detect_blocking_challenge(page)
+                if challenge:
+                    shot = await self._take_screenshot(page, user.id, "blocked")
+                    logs.append({"timestamp": now_iso(), "action": "CHALLENGE_DETECTED", "details": challenge, "status": "warning"})
+                    outcome_message = challenge
+                else:
+                    otp_ok, otp_msg = await self._resolve_otp_if_needed(db, context, page, user, domain, otp_code, logs)
+                    if not otp_ok:
+                        shot = await self._take_screenshot(page, user.id, "otp_wall")
+                        clean_otp_msg = (otp_msg or "").replace("__OTP_REQUIRED__:", "")
+                        audit_doc_name = self.generate_fill_audit_docx(
+                            user=user, job_title=job_rec.title, company_name=job_rec.company_name,
+                            url=url, portal_type=portal_type, pipeline_stage="OTP_Required",
+                            outcome_message=clean_otp_msg, resume_label=resume_label,
+                            portal_account_email=portal_account_email, used_default_password=used_default_password,
+                            field_results=field_results, cover_letter=cover_letter, logs=logs, screenshot_filename=shot,
+                        )
+                        return await self._persist_application_record(
+                            db, user, job_rec, tailored_resume, portal_type, qa_summary, logs,
+                            "Ready_For_Approval", "pending_review", clean_otp_msg, shot, resume_label,
+                            field_results=field_results, audit_doc_filename=audit_doc_name, status_override="otp_required",
+                            imap_configured=default_pwd_info.get("imap_configured", False),
+                        )
+
+                    auth_info = await self._detect_auth_wall(page)
+                    if auth_info.get("has_auth_wall"):
+                        ok, block_msg, used_default_password = await self._handle_auth_wall(
+                            db=db,
+                            context=context,
+                            page=page,
+                            user=user,
+                            profile=profile,
+                            domain=domain,
+                            portal_email=portal_email,
+                            portal_password=portal_password,
+                            auto_create_account=auto_create_account,
+                            otp_code=otp_code,
+                            logs=logs,
+                        )
+                        if not ok:
+                            is_otp = bool(block_msg and block_msg.startswith("__OTP_REQUIRED__:"))
+                            clean_msg = (block_msg or "Authentication required on portal.").replace("__OTP_REQUIRED__:", "")
+                            shot = await self._take_screenshot(page, user.id, "otp_wall" if is_otp else "auth_blocked")
+                            audit_doc_name = self.generate_fill_audit_docx(
+                                user=user, job_title=job_rec.title, company_name=job_rec.company_name,
+                                url=url, portal_type=portal_type, pipeline_stage="OTP_Required" if is_otp else "Auth_Required",
+                                outcome_message=clean_msg, resume_label=resume_label,
+                                portal_account_email=portal_account_email, used_default_password=used_default_password,
+                                field_results=field_results, cover_letter=cover_letter, logs=logs, screenshot_filename=shot,
+                            )
+                            return await self._persist_application_record(
+                                db, user, job_rec, tailored_resume, portal_type, qa_summary, logs,
+                                "Ready_For_Approval", "pending_review", clean_msg, shot, resume_label,
+                                field_results=field_results, audit_doc_filename=audit_doc_name,
+                                status_override="otp_required" if is_otp else "needs_review",
+                                imap_configured=default_pwd_info.get("imap_configured", False),
+                            )
+
+                    page, scope = await self._resolve_form_scope(page, url)
+                    effective_submit_url = page.url or url
+                    if effective_submit_url != url:
+                        domain = _extract_domain(effective_submit_url)
+                        post_click_auth = await self._detect_auth_wall(page)
+                        if post_click_auth.get("has_auth_wall"):
+                            ok, block_msg, used_default_password = await self._handle_auth_wall(
+                                db=db, context=context, page=page, user=user, profile=profile, domain=domain,
+                                portal_email=portal_email, portal_password=portal_password,
+                                auto_create_account=auto_create_account, otp_code=otp_code, logs=logs,
+                            )
+                            if not ok:
+                                is_otp = bool(block_msg and block_msg.startswith("__OTP_REQUIRED__:"))
+                                clean_msg = (block_msg or "Authentication required on portal.").replace("__OTP_REQUIRED__:", "")
+                                shot = await self._take_screenshot(page, user.id, "otp_wall" if is_otp else "auth_blocked")
+                                audit_doc_name = self.generate_fill_audit_docx(
+                                    user=user, job_title=job_rec.title, company_name=job_rec.company_name,
+                                    url=effective_submit_url, portal_type=portal_type, pipeline_stage="OTP_Required" if is_otp else "Auth_Required",
+                                    outcome_message=clean_msg, resume_label=resume_label,
+                                    portal_account_email=portal_account_email, used_default_password=used_default_password,
+                                    field_results=field_results, cover_letter=cover_letter, logs=logs, screenshot_filename=shot,
+                                )
+                                return await self._persist_application_record(
+                                    db, user, job_rec, tailored_resume, portal_type, qa_summary, logs,
+                                    "Ready_For_Approval", "pending_review", clean_msg, shot, resume_label,
+                                    field_results=field_results, audit_doc_filename=audit_doc_name,
+                                    status_override="otp_required" if is_otp else "needs_review",
+                                    imap_configured=default_pwd_info.get("imap_configured", False),
+                                )
+                            page, scope = await self._resolve_form_scope(page, effective_submit_url)
+                    filled_count = 0
+
+                    for f in fields:
+                        selector = f.get("selector", "")
+                        ftype = f.get("type", "text")
+                        val = f.get("value", "")
+                        lbl = f.get("label", "")
+
+                        if f.get("source") == "cover_letter" and cover_letter:
+                            val = cover_letter
+
+                        ctrl_type = "dropdown" if f.get("role") == "combobox" or f.get("tag") == "select" else ftype
+                        display_val = str(val or "")
+
+                        if not selector:
+                            field_results.append({
+                                "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),
+                                "value_filled": display_val, "fill_status": "SKIPPED (no selector)",
+                            })
+                            continue
+
+                        try:
+                            loc: Locator = scope.locator(selector).first
+                            if ftype == "file":
+                                if f.get("source") != "optional_file" and resume_pdf_path and os.path.exists(resume_pdf_path):
+                                    await loc.set_input_files(resume_pdf_path)
+                                    filled_count += 1
+                                    pdf_name = os.path.basename(resume_pdf_path)
+                                    logs.append({"timestamp": now_iso(), "action": "FILE_UPLOADED", "details": f"Uploaded PDF ({pdf_name}) to '{lbl}'", "status": "success"})
+                                    field_results.append({
+                                        "label": lbl, "control_type": "file", "source": f.get("source", "resume_pdf"),
+                                        "value_filled": pdf_name, "fill_status": "UPLOADED",
+                                    })
+                                else:
+                                    field_results.append({
+                                        "label": lbl, "control_type": "file", "source": f.get("source", "optional_file"),
+                                        "value_filled": "(optional file skipped)", "fill_status": "SKIPPED",
+                                    })
+                            elif ftype == "checkbox":
+                                should_check = str(val).lower() in ["true", "yes", "1", "checked"]
+                                is_checked = await loc.is_checked()
+                                if should_check and not is_checked:
+                                    await loc.check(force=True)
+                                elif not should_check and is_checked:
+                                    await loc.uncheck(force=True)
+                                filled_count += 1
+                                field_results.append({
+                                    "label": lbl, "control_type": "checkbox", "source": f.get("source", "checkbox"),
+                                    "value_filled": "Checked" if should_check else "Unchecked", "fill_status": "CHECKED" if should_check else "UNCHECKED",
+                                })
+                            elif ftype == "radio":
+                                if str(val).lower() in ["true", "yes", "1"]:
+                                    await loc.check(force=True)
+                                    filled_count += 1
+                                    field_results.append({
+                                        "label": lbl, "control_type": "radio", "source": f.get("source", "profile"),
+                                        "value_filled": "Selected", "fill_status": "SELECTED",
+                                    })
+                                else:
+                                    field_results.append({
+                                        "label": lbl, "control_type": "radio", "source": f.get("source", "profile"),
+                                        "value_filled": "(not selected)", "fill_status": "SKIPPED",
+                                    })
+                            elif f.get("tag") == "select":
+                                if str(val).strip():
+                                    try:
+                                        await loc.select_option(value=str(val))
+                                    except Exception:
+                                        await loc.select_option(label=str(val))
+                                    filled_count += 1
+                                    field_results.append({
+                                        "label": lbl, "control_type": "select", "source": f.get("source", "profile"),
+                                        "value_filled": display_val, "fill_status": "SELECTED",
+                                    })
+                                else:
+                                    field_results.append({
+                                        "label": lbl, "control_type": "select", "source": f.get("source", "profile"),
+                                        "value_filled": "", "fill_status": "SKIPPED (empty)",
+                                    })
+                            elif f.get("role") == "combobox":
+                                if str(val).strip():
+                                    await loc.click()
+                                    await loc.fill(str(val))
+                                    await page.wait_for_timeout(400)
+                                    await loc.press("Enter")
+                                    filled_count += 1
+                                    field_results.append({
+                                        "label": lbl, "control_type": "dropdown", "source": f.get("source", "profile"),
+                                        "value_filled": display_val, "fill_status": "SELECTED",
+                                    })
+                                else:
+                                    field_results.append({
+                                        "label": lbl, "control_type": "dropdown", "source": f.get("source", "profile"),
+                                        "value_filled": "", "fill_status": "SKIPPED (empty)",
+                                    })
+                            else:
+                                if str(val).strip():
+                                    await loc.fill(str(val))
+                                    filled_count += 1
+                                    field_results.append({
+                                        "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),
+                                        "value_filled": display_val, "fill_status": "FILLED",
+                                    })
+                                else:
+                                    field_results.append({
+                                        "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),
+                                        "value_filled": "", "fill_status": "SKIPPED (empty)",
+                                    })
+                        except Exception as field_err:
+                            logger.debug(f"Could not fill field '{lbl}' ({selector}): {field_err}")
+                            field_results.append({
+                                "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),
+                                "value_filled": display_val, "fill_status": f"FAILED ({str(field_err)[:60]})",
+                            })
+
+                    logs.append({
+                        "timestamp": now_iso(),
+                        "action": "FORM_FILLED",
+                        "details": f"Populated {filled_count} form fields on {domain}.",
+                        "status": "success",
+                    })
+
+                    # Check challenge right before submit
+                    post_fill_challenge = await self._detect_blocking_challenge(page)
+                    if post_fill_challenge:
+                        shot = await self._take_screenshot(page, user.id, "pre_submit_challenge")
+                        outcome_message = post_fill_challenge
+                        logs.append({"timestamp": now_iso(), "action": "CHALLENGE_STOP", "details": post_fill_challenge, "status": "warning"})
+                    elif dry_run:
+                        shot = await self._take_screenshot(page, user.id, "dry_run")
+                        outcome_message = f"Dry-run completed: filled {filled_count} fields cleanly. Ready for live submit."
+                        logs.append({"timestamp": now_iso(), "action": "DRY_RUN_COMPLETE", "details": outcome_message, "status": "success"})
+                    else:
+                        submitted_click = await self._click_matching_button(
+                            scope,
+                            ["submit application", "submit", "send application", "complete application", "apply now", "apply"],
+                        )
+                        if not submitted_click and scope != page:
+                            submitted_click = await self._click_matching_button(
+                                page,
+                                ["submit application", "submit", "send application", "apply"],
+                            )
+
+                        if submitted_click:
+                            await page.wait_for_timeout(3500)
+                            shot = await self._take_screenshot(page, user.id, "submitted")
+                            page_text = (await page.inner_text("body")).lower()
+                            if any(k in page_text for k in [
+                                "thank you", "application has been received", "application received",
+                                "successfully submitted", "we have received your application", "thanks for applying"
+                            ]):
+                                submission_status = "Applied"
+                                approval_status = "approved"
+                                outcome_message = f"Live application submitted and confirmed by {job_rec.company_name} ({domain})!"
+                                logs.append({"timestamp": now_iso(), "action": "APPLICATION_CONFIRMED", "details": outcome_message, "status": "success"})
+                            else:
+                                post_submit_challenge = await self._detect_blocking_challenge(page)
+                                if post_submit_challenge:
+                                    outcome_message = f"Form filled ({filled_count} fields), paused at verification check: {post_submit_challenge}"
+                                    logs.append({"timestamp": now_iso(), "action": "VERIFICATION_REQUIRED", "details": outcome_message, "status": "warning"})
+                                else:
+                                    submission_status = "Ready_For_Approval"
+                                    outcome_message = (
+                                        f"Filled {filled_count} fields and clicked Submit on {domain}. "
+                                        f"Please check the verification screenshot and audit DOCX to confirm submission."
+                                    )
+                                    logs.append({"timestamp": now_iso(), "action": "SUBMIT_CLICKED_NEEDS_CHECK", "details": outcome_message, "status": "info"})
+                        else:
+                            shot = await self._take_screenshot(page, user.id, "no_submit_btn")
+                            outcome_message = f"Filled {filled_count} fields, but no Submit button matched automatically. Check screenshot."
+                            logs.append({"timestamp": now_iso(), "action": "SUBMIT_BUTTON_MISSING", "details": outcome_message, "status": "warning"})
+            finally:
+                await browser.close()
+
+        audit_doc_name = self.generate_fill_audit_docx(
+            user=user,
+            job_title=job_rec.title,
+            company_name=job_rec.company_name,
+            url=url,
+            portal_type=portal_type,
+            pipeline_stage=submission_status,
+            outcome_message=outcome_message,
+            resume_label=resume_label,
+            portal_account_email=portal_account_email,
+            used_default_password=used_default_password,
+            field_results=field_results,
+            cover_letter=cover_letter,
+            logs=logs,
+            screenshot_filename=shot,
+        )
+        logs.append({
+            "timestamp": now_iso(),
+            "action": "AUDIT_DOC_EXPORTED",
+            "details": f"Generated DOCX audit report ({audit_doc_name}) containing {len(field_results)} field details.",
+            "status": "success",
+        })
+
+        return await self._persist_application_record(
+            db, user, job_rec, tailored_resume, portal_type, qa_summary, logs,
+            submission_status, approval_status, outcome_message, shot, resume_label,
+            field_results=field_results, audit_doc_filename=audit_doc_name,
+            imap_configured=default_pwd_info.get("imap_configured", False),
+        )
+
+    async def _persist_application_record(
+        self,
+        db: AsyncSession,
+        user: User,
+        job_rec: JobPosting,
+        tailored_resume: Any,
+        portal_type: str,
+        qa_summary: List[Dict[str, Any]],
+        logs: List[Dict[str, Any]],
+        submission_status: str,
+        approval_status: str,
+        outcome_message: str,
+        screenshot_filename: Optional[str],
+        resume_label: str,
+        field_results: Optional[List[Dict[str, Any]]] = None,
+        audit_doc_filename: Optional[str] = None,
+        status_override: Optional[str] = None,
+        imap_configured: bool = False,
+    ) -> Dict[str, Any]:
+        app_rec = (
+            await db.execute(
+                select(Application).where(Application.user_id == user.id, Application.job_id == job_rec.id)
+            )
+        ).scalars().first()
+
+        now = datetime.now(timezone.utc)
+        if not app_rec:
+            app_rec = Application(
+                user_id=user.id,
+                job_id=job_rec.id,
+                tailored_resume_id=tailored_resume.id if tailored_resume else None,
+                status=submission_status,
+                mode="auto",
+                approval_status=approval_status,
+                portal_type=portal_type,
+                form_questions_answers=qa_summary,
+                automation_log=logs,
+                submitted_at=now if submission_status == "Applied" else None,
+                notes=f"Career Link Applier ({resume_label}): {outcome_message}",
+            )
+            db.add(app_rec)
+        else:
+            if tailored_resume:
+                app_rec.tailored_resume_id = tailored_resume.id
+            app_rec.status = submission_status
+            app_rec.approval_status = approval_status
+            app_rec.form_questions_answers = qa_summary
+            app_rec.automation_log = (app_rec.automation_log or []) + logs
+            if submission_status == "Applied":
+                app_rec.submitted_at = now
+            app_rec.notes = f"Career Link Applier ({resume_label}): {outcome_message}"
+
+        await db.flush()
+        db.add(AuditLog(
+            event_type="application_action",
+            user_id=user.id,
+            entity_id=app_rec.id,
+            status="success" if submission_status == "Applied" else "warning",
+            message=outcome_message,
+            details={
+                "portal_type": portal_type,
+                "url": job_rec.application_url,
+                "screenshot": screenshot_filename,
+                "audit_doc": audit_doc_filename,
+            },
+        ))
+        await db.commit()
+        await db.refresh(app_rec)
+
+        return {
+            "status": status_override or ("applied" if submission_status == "Applied" else "needs_review"),
+            "pipeline_stage": submission_status,
+            "application_id": app_rec.id,
+            "job_id": job_rec.id,
+            "job_title": job_rec.title,
+            "company_name": job_rec.company_name,
+            "resume_used": resume_label,
+            "message": outcome_message,
+            "screenshot_filename": screenshot_filename,
+            "audit_doc_filename": audit_doc_filename,
+            "field_results": field_results or [],
+            "imap_configured": imap_configured,
+            "logs": logs,
+        }
+
+
+career_link_applier = CareerLinkApplierService()

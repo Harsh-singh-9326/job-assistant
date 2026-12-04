@@ -3,11 +3,9 @@
 import { useEffect } from 'react';
 import { useAuth } from '@clerk/nextjs';
 
-/**
- * Keeps localStorage's `token` synced with the active Clerk session JWT
- * so all existing FastAPI requests in lib/api.ts authenticate seamlessly.
- */
-export default function ClerkBackendSync() {
+const HAS_CLERK = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+
+function ClerkSyncInner() {
   const { isSignedIn, getToken } = useAuth();
 
   useEffect(() => {
@@ -30,7 +28,7 @@ export default function ClerkBackendSync() {
     }
 
     syncToken();
-    const interval = setInterval(syncToken, 45_000);
+    const interval = setInterval(syncToken, 25_000);
     return () => {
       active = false;
       clearInterval(interval);
@@ -38,4 +36,13 @@ export default function ClerkBackendSync() {
   }, [isSignedIn, getToken]);
 
   return null;
+}
+
+/**
+ * Keeps localStorage's `token` synced with the active Clerk session JWT
+ * when Clerk is configured, without breaking local JWT login when Clerk keys are absent.
+ */
+export default function ClerkBackendSync() {
+  if (!HAS_CLERK) return null;
+  return <ClerkSyncInner />;
 }

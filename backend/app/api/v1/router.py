@@ -13,6 +13,7 @@ from app.api.v1.smtp import router as smtp_router
 from app.api.v1.telegram import router as telegram_router
 from app.api.v1.scheduler import router as scheduler_router
 from app.api.v1.verification import router as verification_router
+from app.api.v1.career_apply import router as career_apply_router
 
 api_router = APIRouter()
 api_router.include_router(auth_router)
@@ -24,6 +25,7 @@ api_router.include_router(applications_router)
 api_router.include_router(recruiters_router)
 api_router.include_router(linkedin_posts_router)
 api_router.include_router(verification_router)
+api_router.include_router(career_apply_router)
 api_router.include_router(analytics_router)
 api_router.include_router(integrations_router)
 api_router.include_router(smtp_router)

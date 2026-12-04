@@ -10,4 +10,5 @@ backend/generated_resumes/
 backend/uploads/
 .env
 .env.local
+logs/
 .DS_Store

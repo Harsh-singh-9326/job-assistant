@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 import {
   Sparkles,
   Download,
@@ -14,6 +15,7 @@ import {
   Copy,
   Check,
   FileText,
+  Link2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
@@ -116,10 +118,18 @@ export function JobDetailModal({
             </span>
           </a>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" onClick={onClose}>
               Close
             </Button>
+            {job.application_url?.startsWith('http') && (
+              <Link href={`/career-apply?url=${encodeURIComponent(job.application_url)}`} onClick={onClose}>
+                <Button variant="outline" size="sm">
+                  <Link2 className="h-3.5 w-3.5" />
+                  <span>Auto-Fill Career Form</span>
+                </Button>
+              </Link>
+            )}
             <Button
               variant="primary"
               size="sm"
@@ -241,19 +251,31 @@ export function ApplicationModal({
 
         <DialogBody className="space-y-5 text-xs">
           {app.job?.application_url && (
-            <div className="flex items-center justify-between rounded-md border border-emerald-200 bg-emerald-50/70 px-3.5 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-200 bg-emerald-50/70 px-3.5 py-2">
               <span className="text-emerald-900 font-medium">
                 Verified active listing
               </span>
-              <a
-                href={app.job.application_url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-emerald-800 hover:underline"
-              >
-                <span>Open Career Page</span>
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
+              <div className="flex items-center gap-3">
+                {app.job.application_url.startsWith('http') && (
+                  <Link
+                    href={`/career-apply?url=${encodeURIComponent(app.job.application_url)}`}
+                    onClick={onClose}
+                    className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline"
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    <span>Auto-Fill Live Form</span>
+                  </Link>
+                )}
+                <a
+                  href={app.job.application_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-emerald-800 hover:underline"
+                >
+                  <span>Open Career Page</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
             </div>
           )}
 

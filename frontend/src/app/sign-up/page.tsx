@@ -1,9 +1,94 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { SignUp } from '@clerk/nextjs';
-import { ArrowLeft, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ShieldCheck, Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { api } from '@/lib/api';
+import { Button, Card, Input, Label } from '@/components/ui';
+
+const HAS_CLERK = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+
+function LocalSignUpForm() {
+  const router = useRouter();
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fullName.trim() || !email.trim() || password.length < 6) {
+      toast.error('Please enter your full name, valid email, and a password (6+ characters)');
+      return;
+    }
+    setLoading(true);
+    try {
+      await api.register({ full_name: fullName.trim(), email: email.trim(), password });
+      await api.login({ username: email.trim(), password });
+      toast.success('Account created');
+      router.push('/onboarding');
+    } catch (err: any) {
+      toast.error('Registration failed', { description: err.message });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Card className="w-full max-w-md p-6 sm:p-8 space-y-5">
+      <div>
+        <h2 className="text-lg font-semibold text-ink">Create Account</h2>
+        <p className="mt-1 text-xs text-ink-muted">
+          Set up your private JobOrbit account in seconds.
+        </p>
+      </div>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="signup-name">Full Name</Label>
+          <Input
+            id="signup-name"
+            type="text"
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            placeholder="Alex Sharma"
+            required
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="signup-email">Email Address</Label>
+          <Input
+            id="signup-email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            required
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="signup-password">Password</Label>
+          <Input
+            id="signup-password"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Create password"
+            required
+          />
+        </div>
+        <Button type="submit" variant="primary" className="w-full" disabled={loading}>
+          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+          <span>{loading ? 'Creating account...' : 'Create Account & Continue'}</span>
+        </Button>
+      </form>
+    </Card>
+  );
+}
 
 export default function SignUpPage() {
   return (
@@ -83,13 +168,17 @@ export default function SignUpPage() {
           </div>
         </div>
 
-        {/* Right Clerk SignUp Column */}
+        {/* Right SignUp Column */}
         <div className="flex flex-col items-center justify-center lg:col-span-7">
-          <SignUp
-            routing="hash"
-            signInUrl="/login"
-            forceRedirectUrl="/onboarding"
-          />
+          {HAS_CLERK ? (
+            <SignUp
+              routing="hash"
+              signInUrl="/login"
+              forceRedirectUrl="/onboarding"
+            />
+          ) : (
+            <LocalSignUpForm />
+          )}
         </div>
       </div>
     </div>

@@ -25,11 +25,14 @@ import {
   LogOut,
   LogIn,
   FileSpreadsheet,
+  Link2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUser, useClerk } from '@clerk/nextjs';
-import { api, logout } from '@/lib/api';
+import { api, getUser, logout } from '@/lib/api';
 import { cn } from '@/lib/utils';
+
+const HAS_CLERK = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
 
 interface NavGroup {
   label: string;
@@ -54,6 +57,7 @@ const navGroups: NavGroup[] = [
       { label: 'Job Stream', href: '/discovery', icon: Search },
       { label: 'Recommended', href: '/recommended', icon: Sparkles },
       { label: 'Verification', href: '/verification', icon: FileCheck2 },
+      { label: 'Career Link Apply', href: '/career-apply', icon: Link2 },
       { label: 'Applications', href: '/applications', icon: Send },
       { label: 'Follow-ups', href: '/follow-ups', icon: CalendarClock },
     ],
@@ -88,9 +92,55 @@ const mobileBottomNavItems = [
 ];
 
 export default function Navigation() {
-  const pathname = usePathname();
+  if (HAS_CLERK) {
+    return <NavigationWithClerk />;
+  }
+  return <NavigationLocal />;
+}
+
+function NavigationWithClerk() {
   const { user: clerkUser, isSignedIn } = useUser();
   const { signOut } = useClerk();
+
+  const currentUser =
+    isSignedIn && clerkUser
+      ? {
+          full_name: clerkUser.fullName || clerkUser.firstName || clerkUser.username || 'Account',
+          email: clerkUser.primaryEmailAddress?.emailAddress || '',
+        }
+      : null;
+
+  const handleSignOut = async () => {
+    try {
+      await signOut({ redirectUrl: '/' });
+    } catch {
+      logout();
+    }
+  };
+
+  return <NavigationView currentUser={currentUser} onSignOut={handleSignOut} />;
+}
+
+function NavigationLocal() {
+  const pathname = usePathname();
+  const [currentUser, setCurrentUser] = useState<{ full_name: string; email: string } | null>(null);
+
+  useEffect(() => {
+    const u = getUser();
+    setCurrentUser(u ? { full_name: u.full_name || 'Account', email: u.email || '' } : null);
+  }, [pathname]);
+
+  return <NavigationView currentUser={currentUser} onSignOut={async () => logout()} />;
+}
+
+function NavigationView({
+  currentUser,
+  onSignOut,
+}: {
+  currentUser: { full_name: string; email: string } | null;
+  onSignOut: () => Promise<void>;
+}) {
+  const pathname = usePathname();
   const [triggering, setTriggering] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -125,20 +175,7 @@ export default function Navigation() {
     return null;
   }
 
-  const currentUser = isSignedIn && clerkUser
-    ? {
-        full_name: clerkUser.fullName || clerkUser.firstName || clerkUser.username || 'Account',
-        email: clerkUser.primaryEmailAddress?.emailAddress || '',
-      }
-    : null;
-
-  const handleSignOut = async () => {
-    try {
-      await signOut({ redirectUrl: '/' });
-    } catch {
-      logout();
-    }
-  };
+  const handleSignOut = onSignOut;
 
   const handleTriggerCycle = async (cycle: 'morning' | 'afternoon' | 'evening') => {
     try {

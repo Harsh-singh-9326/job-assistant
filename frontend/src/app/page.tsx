@@ -1,8 +1,32 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Show } from '@clerk/nextjs';
+import { isAuthenticated } from '@/lib/api';
+
+const HAS_CLERK = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+
+function AuthShow({
+  when,
+  children,
+}: {
+  when: 'signed-in' | 'signed-out';
+  children: React.ReactNode;
+}) {
+  const [signedIn, setSignedIn] = useState(false);
+
+  useEffect(() => {
+    setSignedIn(isAuthenticated());
+  }, []);
+
+  if (HAS_CLERK) {
+    return <Show when={when}>{children}</Show>;
+  }
+  if (when === 'signed-in' && signedIn) return <>{children}</>;
+  if (when === 'signed-out' && !signedIn) return <>{children}</>;
+  return null;
+}
 import {
   ArrowRight,
   ShieldCheck,
@@ -162,7 +186,7 @@ export default function LandingPage() {
           </nav>
 
           <div className="flex items-center gap-2.5">
-            <Show when="signed-out">
+            <AuthShow when="signed-out">
               <Link
                 href="/login"
                 className="inline-flex h-9 items-center rounded-md px-3.5 text-sm font-medium text-ink-secondary hover:bg-surface-subtle hover:text-ink transition-colors"
@@ -176,8 +200,8 @@ export default function LandingPage() {
                 <span>Get Started</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
-            </Show>
-            <Show when="signed-in">
+            </AuthShow>
+            <AuthShow when="signed-in">
               <Link
                 href="/dashboard"
                 className="inline-flex h-9 items-center gap-1.5 rounded-md bg-sidebar px-4 text-sm font-medium text-white shadow-card hover:bg-neutral-800 transition-colors"
@@ -185,7 +209,7 @@ export default function LandingPage() {
                 <span>Open Workbench</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
-            </Show>
+            </AuthShow>
           </div>
         </div>
       </header>
@@ -211,7 +235,7 @@ export default function LandingPage() {
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Show when="signed-out">
+              <AuthShow when="signed-out">
                 <Link
                   href="/sign-up"
                   className="inline-flex h-11 items-center gap-2 rounded-md bg-brand-600 px-5 text-sm font-medium text-white shadow-card hover:bg-brand-700 transition-colors"
@@ -225,8 +249,8 @@ export default function LandingPage() {
                 >
                   <span>Sign In</span>
                 </Link>
-              </Show>
-              <Show when="signed-in">
+              </AuthShow>
+              <AuthShow when="signed-in">
                 <Link
                   href="/dashboard"
                   className="inline-flex h-11 items-center gap-2 rounded-md bg-brand-600 px-5 text-sm font-medium text-white shadow-card hover:bg-brand-700 transition-colors"
@@ -234,7 +258,7 @@ export default function LandingPage() {
                   <span>Go to Command Center</span>
                   <ArrowRight className="h-4 w-4" />
                 </Link>
-              </Show>
+              </AuthShow>
             </div>
 
             <div className="grid grid-cols-3 gap-3 sm:gap-4 border-t border-line pt-6 sm:max-w-lg">
@@ -500,7 +524,7 @@ export default function LandingPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <Show when="signed-out">
+            <AuthShow when="signed-out">
               <Link
                 href="/sign-up"
                 className="inline-flex h-11 items-center gap-2 rounded-md bg-brand-600 px-5 text-sm font-medium text-white hover:bg-brand-500 transition-colors"
@@ -514,8 +538,8 @@ export default function LandingPage() {
               >
                 Sign In
               </Link>
-            </Show>
-            <Show when="signed-in">
+            </AuthShow>
+            <AuthShow when="signed-in">
               <Link
                 href="/dashboard"
                 className="inline-flex h-11 items-center gap-2 rounded-md bg-brand-600 px-5 text-sm font-medium text-white hover:bg-brand-500 transition-colors"
@@ -523,7 +547,7 @@ export default function LandingPage() {
                 <span>Open Command Center</span>
                 <ArrowRight className="h-4 w-4" />
               </Link>
-            </Show>
+            </AuthShow>
           </div>
         </div>
       </section>

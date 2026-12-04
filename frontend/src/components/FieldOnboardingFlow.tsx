@@ -19,7 +19,20 @@ import {
   Globe,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { api } from '@/lib/api';
+import { api, getUser } from '@/lib/api';
+
+const HAS_CLERK = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+
+function ClerkNameBridge({ onName }: { onName: (name: string) => void }) {
+  const { user: clerkUser } = useUser();
+  const onNameRef = useRef(onName);
+  onNameRef.current = onName;
+
+  useEffect(() => {
+    if (clerkUser?.fullName) onNameRef.current(clerkUser.fullName);
+  }, [clerkUser?.fullName]);
+  return null;
+}
 import {
   CareerPreferences,
   POPULAR_FIELDS,
@@ -39,8 +52,8 @@ export default function FieldOnboardingFlow({
   initialProfile,
   onComplete,
 }: FieldOnboardingFlowProps) {
-  const { user: clerkUser } = useUser();
   const existing = loadCareerPreferences();
+  const localUser = typeof window !== 'undefined' ? getUser() : null;
   const initialFields =
     existing.favoriteFields.length > 0
       ? existing.favoriteFields
@@ -52,7 +65,7 @@ export default function FieldOnboardingFlow({
 
   // Personal Details
   const [fullName, setFullName] = useState(
-    existing.fullName || initialProfile?.full_name || ''
+    existing.fullName || initialProfile?.full_name || localUser?.full_name || ''
   );
   const [phone, setPhone] = useState(
     existing.phone || initialProfile?.phone || ''
@@ -84,12 +97,12 @@ export default function FieldOnboardingFlow({
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Pre-fill full name from Clerk account once loaded
+  // Pre-fill full name from local user if empty
   useEffect(() => {
-    if (!fullName && clerkUser?.fullName) {
-      setFullName(clerkUser.fullName);
+    if (!fullName && localUser?.full_name) {
+      setFullName(localUser.full_name);
     }
-  }, [clerkUser?.fullName, fullName]);
+  }, [localUser?.full_name, fullName]);
 
   const toggleField = (field: string) => {
     if (favoriteFields.includes(field)) {
@@ -201,6 +214,13 @@ export default function FieldOnboardingFlow({
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6 sm:py-12">
+      {HAS_CLERK && (
+        <ClerkNameBridge
+          onName={(name) => {
+            if (!fullName && name) setFullName(name);
+          }}
+        />
+      )}
       {/* Header */}
       <div className="mb-8 space-y-2 text-center">
         <div className="inline-flex items-center gap-2">

@@ -802,5 +802,116 @@ export const api = {
     });
     if (!res.ok) throw new Error('Failed to sync discovered opportunities');
     return res.json();
-  }
+  },
+
+  // Career Link Auto-Applier
+  async inspectCareerLink(payload: {
+    url: string;
+    portal_email?: string;
+    portal_password?: string;
+    auto_create_account?: boolean;
+    otp_code?: string;
+  }) {
+    const res = await fetch(`${API_BASE}/career-apply/inspect`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to inspect career page link');
+    }
+    return res.json();
+  },
+
+  async submitCareerLink(payload: {
+    url: string;
+    fields: any[];
+    cover_letter?: string;
+    resume_type?: 'auto' | 'original' | 'tailored';
+    job_id?: string;
+    job_title?: string;
+    company_name?: string;
+    portal_email?: string;
+    portal_password?: string;
+    auto_create_account?: boolean;
+    otp_code?: string;
+    dry_run?: boolean;
+  }) {
+    const res = await fetch(`${API_BASE}/career-apply/submit`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to submit career application');
+    }
+    return res.json();
+  },
+
+  async getDefaultPortalPassword(reveal: boolean = false) {
+    const res = await fetch(`${API_BASE}/career-apply/default-password?reveal=${reveal}`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to load default portal password info');
+    return res.json();
+  },
+
+  async setDefaultPortalPassword(password?: string) {
+    const res = await fetch(`${API_BASE}/career-apply/default-password`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({ password: password || null }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to save default portal password');
+    }
+    return res.json();
+  },
+
+  async getPortalCredentials() {
+    const res = await fetch(`${API_BASE}/career-apply/credentials`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to load portal credentials');
+    return res.json();
+  },
+
+  async savePortalCredential(payload: { domain: string; email: string; password: string }) {
+    const res = await fetch(`${API_BASE}/career-apply/credentials`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to save portal credential');
+    }
+    return res.json();
+  },
+
+  async deletePortalCredential(configId: string) {
+    const res = await fetch(`${API_BASE}/career-apply/credentials/${configId}`, {
+      method: 'DELETE',
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to delete portal credential');
+    return res.json();
+  },
+
+  getCareerScreenshotUrl(filename: string) {
+    const token = getToken();
+    return `${API_BASE}/career-apply/screenshot/${encodeURIComponent(filename)}${
+      token ? `?token=${encodeURIComponent(token)}` : ''
+    }`;
+  },
+
+  getCareerAuditDocUrl(filename: string) {
+    const token = getToken();
+    return `${API_BASE}/career-apply/audit-doc/${encodeURIComponent(filename)}${
+      token ? `?token=${encodeURIComponent(token)}` : ''
+    }`;
+  },
 };

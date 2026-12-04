@@ -39,6 +39,25 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const hasClerk = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+  const content = (
+    <>
+      <ClerkBackendSync />
+      <Navigation />
+      <main className="flex-1 flex flex-col min-w-0 overflow-y-auto pb-16 md:pb-0">
+        {children}
+      </main>
+      <Toaster
+        position="bottom-right"
+        richColors
+        closeButton
+        toastOptions={{
+          className: 'font-sans text-sm border border-line shadow-dialog',
+        }}
+      />
+    </>
+  );
+
   return (
     <html
       lang="en"
@@ -49,44 +68,36 @@ export default function RootLayout({
         suppressHydrationWarning
         className="h-full flex flex-col md:flex-row overflow-hidden font-sans text-ink bg-canvas antialiased selection:bg-brand-600 selection:text-white"
       >
-        <ClerkProvider
-          signInUrl="/login"
-          signUpUrl="/sign-up"
-          afterSignOutUrl="/"
-          appearance={{
-            variables: {
-              colorPrimary: '#1D4ED8',
-              colorBackground: '#FFFFFF',
-              colorForeground: '#141413',
-              colorMutedForeground: '#57534E',
-              colorInput: '#FFFFFF',
-              colorInputForeground: '#141413',
-              borderRadius: '0.375rem',
-            },
-            elements: {
-              card: 'shadow-card border border-line rounded-lg',
-              formButtonPrimary:
-                'bg-brand-600 hover:bg-brand-700 text-sm font-medium shadow-card',
-              socialButtonsBlockButton:
-                'border border-line hover:bg-surface-subtle text-ink text-sm font-medium',
-              footerActionLink: 'text-brand-600 hover:text-brand-700 font-medium',
-            },
-          }}
-        >
-          <ClerkBackendSync />
-          <Navigation />
-          <main className="flex-1 flex flex-col min-w-0 overflow-y-auto pb-16 md:pb-0">
-            {children}
-          </main>
-          <Toaster
-            position="bottom-right"
-            richColors
-            closeButton
-            toastOptions={{
-              className: 'font-sans text-sm border border-line shadow-dialog',
+        {hasClerk ? (
+          <ClerkProvider
+            signInUrl="/login"
+            signUpUrl="/sign-up"
+            afterSignOutUrl="/"
+            appearance={{
+              variables: {
+                colorPrimary: '#1D4ED8',
+                colorBackground: '#FFFFFF',
+                colorForeground: '#141413',
+                colorMutedForeground: '#57534E',
+                colorInput: '#FFFFFF',
+                colorInputForeground: '#141413',
+                borderRadius: '0.375rem',
+              },
+              elements: {
+                card: 'shadow-card border border-line rounded-lg',
+                formButtonPrimary:
+                  'bg-brand-600 hover:bg-brand-700 text-sm font-medium shadow-card',
+                socialButtonsBlockButton:
+                  'border border-line hover:bg-surface-subtle text-ink text-sm font-medium',
+                footerActionLink: 'text-brand-600 hover:text-brand-700 font-medium',
+              },
             }}
-          />
-        </ClerkProvider>
+          >
+            {content}
+          </ClerkProvider>
+        ) : (
+          content
+        )}
       </body>
     </html>
   );

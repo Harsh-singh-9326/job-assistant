@@ -1,9 +1,81 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { SignIn } from '@clerk/nextjs';
-import { ArrowLeft, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ShieldCheck, Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { api } from '@/lib/api';
+import { Button, Card, Input, Label } from '@/components/ui';
+
+const HAS_CLERK = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+
+function LocalLoginForm() {
+  const router = useRouter();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!username.trim() || !password) {
+      toast.error('Enter your email and password');
+      return;
+    }
+    setLoading(true);
+    try {
+      await api.login({ username: username.trim(), password });
+      toast.success('Signed in');
+      router.push('/dashboard');
+    } catch (err: any) {
+      toast.error('Sign in failed', { description: err.message });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Card className="w-full max-w-md p-6 sm:p-8 space-y-5">
+      <div>
+        <h2 className="text-lg font-semibold text-ink">Sign In</h2>
+        <p className="mt-1 text-xs text-ink-muted">
+          Enter your account credentials to access your JobOrbit workbench.
+        </p>
+      </div>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="login-email">Email Address</Label>
+          <Input
+            id="login-email"
+            type="email"
+            autoComplete="email"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            placeholder="you@example.com"
+            required
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="login-password">Password</Label>
+          <Input
+            id="login-password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Enter password"
+            required
+          />
+        </div>
+        <Button type="submit" variant="primary" className="w-full" disabled={loading}>
+          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+          <span>{loading ? 'Signing in...' : 'Sign In & Access Workbench'}</span>
+        </Button>
+      </form>
+    </Card>
+  );
+}
 
 export default function LoginPage() {
   return (
@@ -83,13 +155,17 @@ export default function LoginPage() {
           </div>
         </div>
 
-        {/* Right Clerk SignIn Column */}
+        {/* Right SignIn Column */}
         <div className="flex flex-col items-center justify-center lg:col-span-7">
-          <SignIn
-            routing="hash"
-            signUpUrl="/sign-up"
-            forceRedirectUrl="/dashboard"
-          />
+          {HAS_CLERK ? (
+            <SignIn
+              routing="hash"
+              signUpUrl="/sign-up"
+              forceRedirectUrl="/dashboard"
+            />
+          ) : (
+            <LocalLoginForm />
+          )}
         </div>
       </div>
     </div>
