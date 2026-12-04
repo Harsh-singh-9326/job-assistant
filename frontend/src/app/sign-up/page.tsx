@@ -88,7 +88,7 @@ export default function SignUpPage() {
           <SignUp
             routing="hash"
             signInUrl="/login"
-            forceRedirectUrl="/dashboard"
+            forceRedirectUrl="/onboarding"
           />
         </div>
       </div>

@@ -1,4 +1,8 @@
 export interface CareerPreferences {
+  fullName?: string;
+  phone?: string;
+  linkedinUrl?: string;
+  portfolioUrl?: string;
   favoriteFields: string[]; // max 3
   experienceLevel: 'fresher' | 'junior' | 'mid' | 'senior';
   workMode: 'any' | 'remote' | 'hybrid' | 'on-site';

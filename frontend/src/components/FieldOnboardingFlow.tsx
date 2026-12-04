@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import { useUser } from '@clerk/nextjs';
 import {
   Upload,
   CheckCircle2,
@@ -12,6 +13,10 @@ import {
   MapPin,
   FileText,
   Sparkles,
+  User,
+  Phone,
+  Linkedin,
+  Globe,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
@@ -33,6 +38,7 @@ export default function FieldOnboardingFlow({
   initialProfile,
   onComplete,
 }: FieldOnboardingFlowProps) {
+  const { user: clerkUser } = useUser();
   const existing = loadCareerPreferences();
   const initialFields =
     existing.favoriteFields.length > 0
@@ -41,7 +47,26 @@ export default function FieldOnboardingFlow({
       ? initialProfile.target_roles.slice(0, 3)
       : [];
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+
+  // Personal Details
+  const [fullName, setFullName] = useState(
+    existing.fullName || initialProfile?.full_name || ''
+  );
+  const [phone, setPhone] = useState(
+    existing.phone || initialProfile?.phone || ''
+  );
+  const [preferredLocation, setPreferredLocation] = useState(
+    existing.preferredLocation || initialProfile?.location || ''
+  );
+  const [linkedinUrl, setLinkedinUrl] = useState(
+    existing.linkedinUrl || initialProfile?.linkedin_url || ''
+  );
+  const [portfolioUrl, setPortfolioUrl] = useState(
+    existing.portfolioUrl || initialProfile?.portfolio_url || ''
+  );
+
+  // Career Fields & Preferences
   const [favoriteFields, setFavoriteFields] = useState<string[]>(initialFields);
   const [customField, setCustomField] = useState('');
   const [experienceLevel, setExperienceLevel] =
@@ -49,15 +74,21 @@ export default function FieldOnboardingFlow({
   const [workMode, setWorkMode] = useState<CareerPreferences['workMode']>(
     existing.workMode
   );
-  const [preferredLocation, setPreferredLocation] = useState(
-    existing.preferredLocation || initialProfile?.location || 'India / Remote'
-  );
+
+  // Resume Upload
   const [resumeFileName, setResumeFileName] = useState<string | undefined>(
     existing.resumeFileName
   );
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Pre-fill full name from Clerk account once loaded
+  useEffect(() => {
+    if (!fullName && clerkUser?.fullName) {
+      setFullName(clerkUser.fullName);
+    }
+  }, [clerkUser?.fullName, fullName]);
 
   const toggleField = (field: string) => {
     if (favoriteFields.includes(field)) {
@@ -96,16 +127,21 @@ export default function FieldOnboardingFlow({
     try {
       setUploading(true);
       const res = await api.uploadResume(file, true);
-      const suggestedRoles: string[] = res?.extracted_data?.target_roles || [];
-      if (suggestedRoles.length > 0 && favoriteFields.length === 0) {
-        setFavoriteFields(suggestedRoles.slice(0, 3));
+      const ext = res?.extracted_data || {};
+      if (ext.full_name && !fullName) setFullName(ext.full_name);
+      if (ext.phone && !phone) setPhone(ext.phone);
+      if (ext.location && !preferredLocation) setPreferredLocation(ext.location);
+      if (ext.linkedin_url && !linkedinUrl) setLinkedinUrl(ext.linkedin_url);
+      if (ext.portfolio_url && !portfolioUrl) setPortfolioUrl(ext.portfolio_url);
+      if (Array.isArray(ext.target_roles) && ext.target_roles.length > 0 && favoriteFields.length === 0) {
+        setFavoriteFields(ext.target_roles.slice(0, 3));
       }
       toast.success('Resume parsed successfully', {
-        description: `Extracted profile details from ${file.name}.`,
+        description: `Pre-filled your details from ${file.name}.`,
       });
     } catch {
       toast.success(`Resume attached (${file.name})`, {
-        description: 'You can fine-tune your fields below.',
+        description: 'Complete your personal details in the next step.',
       });
     } finally {
       setUploading(false);
@@ -113,13 +149,22 @@ export default function FieldOnboardingFlow({
   };
 
   const handleFinish = async () => {
+    if (!fullName.trim()) {
+      toast.error('Please enter your full name');
+      setStep(2);
+      return;
+    }
     if (favoriteFields.length === 0) {
       toast.error('Select at least 1 favorite career field');
-      setStep(2);
+      setStep(3);
       return;
     }
 
     const finalPrefs: CareerPreferences = {
+      fullName: fullName.trim(),
+      phone: phone.trim(),
+      linkedinUrl: linkedinUrl.trim(),
+      portfolioUrl: portfolioUrl.trim(),
       favoriteFields: favoriteFields.slice(0, 3),
       experienceLevel,
       workMode,
@@ -131,9 +176,12 @@ export default function FieldOnboardingFlow({
     try {
       setSaving(true);
       saveCareerPreferences(finalPrefs);
-      // Sync with backend profile if available
       await api
         .updateProfile({
+          full_name: finalPrefs.fullName,
+          phone: finalPrefs.phone,
+          linkedin_url: finalPrefs.linkedinUrl,
+          portfolio_url: finalPrefs.portfolioUrl,
           target_roles: finalPrefs.favoriteFields,
           location: finalPrefs.preferredLocation,
           headline: `${finalPrefs.favoriteFields[0]} · ${EXPERIENCE_LABELS[finalPrefs.experienceLevel]}`,
@@ -141,8 +189,8 @@ export default function FieldOnboardingFlow({
         })
         .catch(() => null);
 
-      toast.success('Workspace personalized for your fields', {
-        description: finalPrefs.favoriteFields.join(' · '),
+      toast.success('Welcome to JobOrbit!', {
+        description: `Workspace personalized for ${finalPrefs.favoriteFields.join(' · ')}`,
       });
       onComplete(finalPrefs);
     } finally {
@@ -161,20 +209,21 @@ export default function FieldOnboardingFlow({
           </span>
         </div>
         <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-          Tailor JobOrbit to your career track
+          Set up your JobOrbit profile
         </h1>
         <p className="mx-auto max-w-lg text-sm text-ink-secondary">
-          Upload your resume and choose up to 3 favorite fields. Your Command Center,
-          Job Stream, and Verification filters will adapt automatically.
+          Upload your resume, confirm your personal details, and choose up to 3
+          favorite career fields so we tailor every job and application to you.
         </p>
       </div>
 
-      {/* Stepper */}
-      <div className="mb-6 grid grid-cols-3 gap-2 text-xs">
+      {/* 4-Step Progress Bar */}
+      <div className="mb-6 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
         {[
           { n: 1 as const, label: '1. Resume' },
-          { n: 2 as const, label: '2. Career Fields (Max 3)' },
-          { n: 3 as const, label: '3. Launch' },
+          { n: 2 as const, label: '2. Personal Info' },
+          { n: 3 as const, label: '3. Fields (Max 3)' },
+          { n: 4 as const, label: '4. Launch' },
         ].map((s) => (
           <button
             key={s.n}
@@ -199,11 +248,11 @@ export default function FieldOnboardingFlow({
           <div className="space-y-6">
             <div>
               <h2 className="text-base font-semibold text-ink">
-                Upload your base resume
+                Upload your resume
               </h2>
               <p className="mt-1 text-xs text-ink-secondary">
-                JobOrbit extracts your real skills, experience, and suggested roles
-                without fabricating anything. You can also skip and pick fields manually.
+                Upload a PDF or DOCX resume to auto-fill your contact info, skills,
+                and suggested fields — or skip and enter details manually.
               </p>
             </div>
 
@@ -244,15 +293,129 @@ export default function FieldOnboardingFlow({
                 Skip for now
               </Button>
               <Button variant="primary" size="md" onClick={() => setStep(2)}>
-                <span>Continue to Fields</span>
+                <span>Continue to Personal Details</span>
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </div>
           </div>
         )}
 
-        {/* STEP 2: FAVORITE FIELDS (MAX 3) & BASICS */}
+        {/* STEP 2: PERSONAL DETAILS */}
         {step === 2 && (
+          <div className="space-y-5">
+            <div>
+              <h2 className="text-base font-semibold text-ink">
+                Confirm your personal details
+              </h2>
+              <p className="mt-1 text-xs text-ink-secondary">
+                Used to populate your ATS resumes, application forms, and recruiter
+                email signatures accurately.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="onb-name">Full Name *</Label>
+                <div className="relative">
+                  <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+                  <Input
+                    id="onb-name"
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="e.g. Priya Verma"
+                    className="pl-9"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <Label htmlFor="onb-phone">Phone Number</Label>
+                <div className="relative">
+                  <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+                  <Input
+                    id="onb-phone"
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+91 9876543210"
+                    className="pl-9"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <Label htmlFor="onb-location">Current City / Preferred Location</Label>
+                <div className="relative">
+                  <MapPin className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+                  <Input
+                    id="onb-location"
+                    type="text"
+                    value={preferredLocation}
+                    onChange={(e) => setPreferredLocation(e.target.value)}
+                    placeholder="e.g. Bengaluru / Remote"
+                    className="pl-9"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <Label htmlFor="onb-linkedin">LinkedIn Profile URL (Optional)</Label>
+                <div className="relative">
+                  <Linkedin className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+                  <Input
+                    id="onb-linkedin"
+                    type="url"
+                    value={linkedinUrl}
+                    onChange={(e) => setLinkedinUrl(e.target.value)}
+                    placeholder="https://linkedin.com/in/your-profile"
+                    className="pl-9"
+                  />
+                </div>
+              </div>
+
+              <div className="sm:col-span-2">
+                <Label htmlFor="onb-portfolio">GitHub / Portfolio URL (Optional)</Label>
+                <div className="relative">
+                  <Globe className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+                  <Input
+                    id="onb-portfolio"
+                    type="url"
+                    value={portfolioUrl}
+                    onChange={(e) => setPortfolioUrl(e.target.value)}
+                    placeholder="https://github.com/your-handle or https://your-site.dev"
+                    className="pl-9"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
+              <Button variant="outline" size="sm" onClick={() => setStep(1)}>
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Back</span>
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => {
+                  if (!fullName.trim()) {
+                    toast.error('Please enter your full name');
+                    return;
+                  }
+                  setStep(3);
+                }}
+              >
+                <span>Continue to Career Fields</span>
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 3: FAVORITE FIELDS (MAX 3) & EXPERIENCE */}
+        {step === 3 && (
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -269,7 +432,6 @@ export default function FieldOnboardingFlow({
               </Badge>
             </div>
 
-            {/* Selected Pills */}
             {favoriteFields.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 rounded-md border border-brand-200 bg-brand-50/40 p-3">
                 {favoriteFields.map((field) => (
@@ -282,7 +444,7 @@ export default function FieldOnboardingFlow({
                       type="button"
                       onClick={() => toggleField(field)}
                       aria-label={`Remove ${field}`}
-                      className="rounded hover:bg-white/20 p-0.5"
+                      className="rounded p-0.5 hover:bg-white/20"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -291,7 +453,6 @@ export default function FieldOnboardingFlow({
               </div>
             )}
 
-            {/* Popular Field Chips */}
             <div className="flex flex-wrap gap-2">
               {POPULAR_FIELDS.map((field) => {
                 const selected = favoriteFields.includes(field);
@@ -312,7 +473,6 @@ export default function FieldOnboardingFlow({
               })}
             </div>
 
-            {/* Custom Field Input */}
             <form onSubmit={handleAddCustomField} className="flex gap-2">
               <Input
                 type="text"
@@ -332,8 +492,7 @@ export default function FieldOnboardingFlow({
               </Button>
             </form>
 
-            {/* Basic Questions: Experience, Work Mode, Location */}
-            <div className="grid grid-cols-1 gap-4 border-t border-line pt-5 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 border-t border-line pt-5 sm:grid-cols-2">
               <div>
                 <Label htmlFor="exp-level">Experience Level</Label>
                 <select
@@ -369,21 +528,10 @@ export default function FieldOnboardingFlow({
                   <option value="on-site">On-site</option>
                 </select>
               </div>
-
-              <div>
-                <Label htmlFor="pref-loc">Preferred Location</Label>
-                <Input
-                  id="pref-loc"
-                  type="text"
-                  value={preferredLocation}
-                  onChange={(e) => setPreferredLocation(e.target.value)}
-                  placeholder="India / Remote, Bengaluru…"
-                />
-              </div>
             </div>
 
             <div className="flex items-center justify-between pt-2">
-              <Button variant="outline" size="sm" onClick={() => setStep(1)}>
+              <Button variant="outline" size="sm" onClick={() => setStep(2)}>
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>Back</span>
               </Button>
@@ -395,34 +543,52 @@ export default function FieldOnboardingFlow({
                     toast.error('Please pick at least 1 career field');
                     return;
                   }
-                  setStep(3);
+                  setStep(4);
                 }}
               >
-                <span>Review Setup</span>
+                <span>Review &amp; Launch</span>
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </div>
           </div>
         )}
 
-        {/* STEP 3: REVIEW & LAUNCH */}
-        {step === 3 && (
+        {/* STEP 4: REVIEW & LAUNCH */}
+        {step === 4 && (
           <div className="space-y-6">
             <div>
               <h2 className="text-base font-semibold text-ink">
-                Your personalized JobOrbit workspace is ready
+                Ready to launch your JobOrbit workspace
               </h2>
               <p className="mt-1 text-xs text-ink-secondary">
                 Discovery, matching, verification, and resume tailoring will focus
-                strictly on your selected career tracks.
+                strictly on your profile and selected fields.
               </p>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="rounded-md border border-line bg-surface-subtle/50 p-4 space-y-2">
+              <div className="rounded-md border border-line bg-surface-subtle/50 p-4 space-y-1.5 text-xs">
+                <div className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+                  <User className="h-3.5 w-3.5" />
+                  <span>Personal Profile</span>
+                </div>
+                <div className="text-sm font-semibold text-ink">{fullName}</div>
+                {phone && <div className="text-ink-secondary">{phone}</div>}
+                <div className="text-ink-secondary">
+                  {preferredLocation || 'India / Remote'}
+                </div>
+                {resumeFileName && (
+                  <div className="flex items-center gap-1 pt-1 text-emerald-700">
+                    <FileText className="h-3.5 w-3.5" />
+                    <span className="truncate">{resumeFileName}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-md border border-line bg-surface-subtle/50 p-4 space-y-2 text-xs">
                 <div className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
                   <Briefcase className="h-3.5 w-3.5" />
-                  <span>Target Fields</span>
+                  <span>Target Fields &amp; Level</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {favoriteFields.map((f) => (
@@ -431,29 +597,15 @@ export default function FieldOnboardingFlow({
                     </Badge>
                   ))}
                 </div>
-              </div>
-
-              <div className="rounded-md border border-line bg-surface-subtle/50 p-4 space-y-1.5 text-xs">
-                <div className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
-                  <MapPin className="h-3.5 w-3.5" />
-                  <span>Preferences</span>
-                </div>
-                <div className="text-ink font-medium">
+                <div className="text-ink-secondary pt-1">
                   {EXPERIENCE_LABELS[experienceLevel]} ·{' '}
                   <span className="capitalize">{workMode}</span>
                 </div>
-                <div className="text-ink-secondary">{preferredLocation}</div>
-                {resumeFileName && (
-                  <div className="flex items-center gap-1 pt-1 text-emerald-700">
-                    <FileText className="h-3.5 w-3.5" />
-                    <span className="truncate">{resumeFileName}</span>
-                  </div>
-                )}
               </div>
             </div>
 
             <div className="flex items-center justify-between pt-2">
-              <Button variant="outline" size="sm" onClick={() => setStep(2)}>
+              <Button variant="outline" size="sm" onClick={() => setStep(3)}>
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>Edit Fields</span>
               </Button>
