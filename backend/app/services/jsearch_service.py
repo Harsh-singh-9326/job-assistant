@@ -15,7 +15,8 @@ class JSearchService:
     without ever touching personal browser sessions or cookies.
     """
 
-    JSEARCH_URL = "https://jsearch.p.rapidapi.com/search"
+    JSEARCH_RAPIDAPI_URL = "https://jsearch.p.rapidapi.com/search"
+    JSEARCH_OPENWEBNINJA_URL = "https://api.openwebninja.com/jsearch/search"
     SERPAPI_URL = "https://serpapi.com/search.json"
 
     def is_jsearch_configured(self) -> bool:
@@ -37,10 +38,17 @@ class JSearchService:
         if not self.is_jsearch_configured():
             return []
 
-        headers = {
-            "X-RapidAPI-Key": settings.JSEARCH_API_KEY.strip(),
-            "X-RapidAPI-Host": "jsearch.p.rapidapi.com",
-        }
+        api_key = settings.JSEARCH_API_KEY.strip()
+        is_openwebninja = api_key.startswith("ak_")
+        endpoint_url = self.JSEARCH_OPENWEBNINJA_URL if is_openwebninja else self.JSEARCH_RAPIDAPI_URL
+        headers = (
+            {"x-api-key": api_key}
+            if is_openwebninja
+            else {
+                "X-RapidAPI-Key": api_key,
+                "X-RapidAPI-Host": "jsearch.p.rapidapi.com",
+            }
+        )
         results: List[Dict[str, Any]] = []
 
         async with httpx.AsyncClient(timeout=30.0) as client:
@@ -51,7 +59,7 @@ class JSearchService:
                 q = f"{role} in {loc}"
                 try:
                     resp = await client.get(
-                        self.JSEARCH_URL,
+                        endpoint_url,
                         headers=headers,
                         params={
                             "query": q,

@@ -169,7 +169,7 @@ export default function FieldOnboardingFlow({
       favoriteFields: favoriteFields.slice(0, 3),
       experienceLevel,
       workMode,
-      preferredLocation: preferredLocation.trim() || 'India / Remote',
+      preferredLocation: preferredLocation.trim() || 'Mumbai',
       resumeFileName,
       onboardingCompleted: true,
     };

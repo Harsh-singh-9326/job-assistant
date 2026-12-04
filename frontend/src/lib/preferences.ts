@@ -29,8 +29,8 @@ export const POPULAR_FIELDS = [
 ];
 
 export const INDIAN_CITIES = [
-  'Bengaluru',
   'Mumbai',
+  'Bengaluru',
   'Pune',
   'Hyderabad',
   'Delhi NCR (Gurugram / Noida)',
@@ -58,7 +58,7 @@ export const DEFAULT_PREFERENCES: CareerPreferences = {
   favoriteFields: [],
   experienceLevel: 'junior',
   workMode: 'any',
-  preferredLocation: 'Bengaluru',
+  preferredLocation: 'Mumbai',
   onboardingCompleted: false,
 };
 

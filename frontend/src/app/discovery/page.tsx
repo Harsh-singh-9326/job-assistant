@@ -35,7 +35,7 @@ export default function JobDiscoveryPage() {
   const [crawlingAts, setCrawlingAts] = useState(false);
   const [ingestingAlerts, setIngestingAlerts] = useState(false);
   const [favoriteFields, setFavoriteFields] = useState<string[]>([]);
-  const [preferredLocation, setPreferredLocation] = useState('Bengaluru');
+  const [preferredLocation, setPreferredLocation] = useState('Mumbai');
   const [cityFilter, setCityFilter] = useState('');
 
   useEffect(() => {
