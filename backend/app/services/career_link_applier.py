@@ -990,15 +990,38 @@ class CareerLinkApplierService:
         try:
             return await scope.evaluate(
                 """(patterns) => {
-                    const candidates = Array.from(document.querySelectorAll('button, a, input[type="submit"], [role="button"]'));
-                    for (const pat of patterns) {
-                        for (const el of candidates) {
-                            const rect = el.getBoundingClientRect();
-                            if (rect.width === 0 || rect.height === 0) continue;
-                            const txt = (el.innerText || el.value || el.getAttribute('aria-label') || '').toLowerCase().trim();
-                            if (txt && txt.includes(pat)) {
-                                el.click();
-                                return true;
+                    const scoreContainer = (root) => {
+                        const clsId = ((root.id || '') + ' ' + (root.className || '')).toLowerCase();
+                        if (/search|filter|newsletter|subscribe|cookie/.test(clsId)) return -10;
+                        let score = 0;
+                        if (root.querySelector('input[type="file"]')) score += 10;
+                        if (root.querySelector('input[type="email"]')) score += 5;
+                        if (root.querySelector('textarea')) score += 4;
+                        score += root.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="search"]), textarea, select').length;
+                        return score;
+                    };
+                    const activeForm = Array.from(document.querySelectorAll('form, [role="dialog"], [aria-modal="true"]'))
+                        .filter(el => el.getBoundingClientRect().height > 20)
+                        .sort((a, b) => scoreContainer(b) - scoreContainer(a))[0];
+
+                    const pools = activeForm
+                        ? [activeForm.querySelectorAll('button, a, input[type="submit"], [role="button"]'), document.querySelectorAll('button, a, input[type="submit"], [role="button"]')]
+                        : [document.querySelectorAll('button, a, input[type="submit"], [role="button"]')];
+
+                    for (const pool of pools) {
+                        const candidates = Array.from(pool);
+                        for (const pat of patterns) {
+                            for (const el of candidates) {
+                                if (el.disabled || el.closest('nav, footer')) continue;
+                                const rect = el.getBoundingClientRect();
+                                if (rect.width === 0 || rect.height === 0) continue;
+                                const txt = (el.innerText || el.value || el.getAttribute('aria-label') || '').toLowerCase().replace(/\\s+/g, ' ').trim();
+                                if (!txt || txt.length > 60) continue;
+                                if (txt === pat || txt.includes(pat)) {
+                                    el.scrollIntoView({ block: 'center' });
+                                    el.click();
+                                    return true;
+                                }
                             }
                         }
                     }
@@ -1009,23 +1032,92 @@ class CareerLinkApplierService:
         except Exception:
             return False
 
-    async def _resolve_form_scope(self, page: Page, url: str) -> Tuple[Page, Page | Frame]:
+    @staticmethod
+    def _build_role_keywords(profile: Optional[UserProfile], preferred_role_title: str = "") -> Dict[str, Any]:
+        preferred = (preferred_role_title or "").strip()
+        target_roles: List[str] = []
+        skill_terms: List[str] = []
+        if profile:
+            for r in (profile.target_roles or []):
+                if str(r).strip():
+                    target_roles.append(str(r).strip())
+            if profile.headline and profile.headline.strip():
+                target_roles.append(profile.headline.strip())
+            for s in (profile.skills or []):
+                name = getattr(s, "name", "")
+                if name and len(name) >= 2:
+                    skill_terms.append(name.strip())
+        if not target_roles:
+            target_roles = ["devops", "cloud", "linux", "infrastructure", "software", "engineer", "developer"]
+        return {
+            "preferred": preferred,
+            "target_roles": target_roles[:8],
+            "skills": skill_terms[:20],
+        }
+
+    async def _resolve_form_scope(
+        self,
+        page: Page,
+        url: str,
+        profile: Optional[UserProfile] = None,
+        preferred_role_title: str = "",
+        logs: Optional[List[Dict[str, Any]]] = None,
+    ) -> Tuple[Page, Page | Frame, str]:
         """
-        Finds the target Page and embedded ATS Frame containing real application form fields.
-        Clicks 'Apply' / 'Apply Now' buttons when landing on a company JD page and switches to new tabs/redirects cleanly.
+        Finds the target Page, embedded ATS Frame, and selected role title containing real application form fields.
+        Handles:
+          1) Direct job application pages & embedded ATS iframes (Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Zoho, etc.)
+          2) Ashby /application URLs
+          3) Landing on job description pages with an Apply CTA (same-tab redirect, modal popup, or new tab)
+          4) General company career directories / job boards (expands/opens highest-matching role card, then clicks Apply)
         """
+        selected_role_title = ""
+        now_iso = lambda: datetime.now(timezone.utc).isoformat()
+
         async def _count_app_inputs(target: Page | Frame) -> int:
             try:
                 return await target.evaluate(
-                    """() => Array.from(document.querySelectorAll('input, textarea, select')).filter(e => {
-                        const t = (e.type || '').toLowerCase();
-                        if (['hidden', 'submit', 'button', 'reset', 'search', 'image'].includes(t)) return false;
-                        const meta = ((e.name || '') + ' ' + (e.id || '') + ' ' + (e.placeholder || '')).toLowerCase();
-                        if (meta.includes('g-recaptcha') || meta.includes('search') || meta.includes('newsletter') || meta.includes('cookie')) return false;
-                        const r = e.getBoundingClientRect();
-                        if (t === 'file') return true;
-                        return r.width > 5 && r.height > 5;
-                    }).length"""
+                    """() => {
+                        const isHiddenOrFilter = (el) => {
+                            const t = (el.type || '').toLowerCase();
+                            if (['hidden', 'submit', 'button', 'reset', 'search', 'image'].includes(t)) return true;
+                            const meta = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+                            if (/g-recaptcha|h-captcha|turnstile|newsletter|subscribe|cookie|search|keyword|filter/.test(meta)) return true;
+                            if (el.closest('nav, header, footer, aside, [role="search"], [class*="filter" i], [id*="filter" i]')) return true;
+                            if (t !== 'file') {
+                                const r = el.getBoundingClientRect();
+                                if (r.width < 5 || r.height < 5) return true;
+                            }
+                            return false;
+                        };
+
+                        // Prefer genuine <form> or modal dialog containing applicant controls
+                        const containers = Array.from(document.querySelectorAll('form, [role="dialog"], [aria-modal="true"]'));
+                        let bestCount = 0;
+                        for (const box of containers) {
+                            const br = box.getBoundingClientRect();
+                            if (br.width < 40 || br.height < 40) continue;
+                            const boxMeta = ((box.id || '') + ' ' + (box.className || '') + ' ' + (box.getAttribute('role') || '')).toLowerCase();
+                            if (/search|filter|newsletter|cookie/.test(boxMeta)) continue;
+                            const ctrls = Array.from(box.querySelectorAll('input, textarea, select')).filter(el => !isHiddenOrFilter(el));
+                            const nonToggle = ctrls.filter(el => !['checkbox', 'radio'].includes((el.type || '').toLowerCase()));
+                            if (nonToggle.length >= 2 || ctrls.some(e => (e.type || '').toLowerCase() === 'file')) {
+                                bestCount = Math.max(bestCount, ctrls.length);
+                            }
+                        }
+                        if (bestCount >= 2) return bestCount;
+
+                        // Fallback for SPA forms rendered without <form> (require clear applicant input signature, never filter checkboxes alone)
+                        const loose = Array.from(document.querySelectorAll('input, textarea, select')).filter(el => !isHiddenOrFilter(el));
+                        const hasFile = loose.some(e => (e.type || '').toLowerCase() === 'file');
+                        const hasEmail = loose.some(e => (e.type || '').toLowerCase() === 'email' || /email/i.test((e.name || '') + ' ' + (e.placeholder || '')));
+                        const hasTextarea = loose.some(e => e.tagName.toLowerCase() === 'textarea');
+                        const nonToggle = loose.filter(e => !['checkbox', 'radio'].includes((e.type || '').toLowerCase()));
+                        if (hasFile || (hasEmail && nonToggle.length >= 2) || (hasTextarea && nonToggle.length >= 2)) {
+                            return loose.length;
+                        }
+                        return 0;
+                    }"""
                 )
             except Exception:
                 return 0
@@ -1033,20 +1125,193 @@ class CareerLinkApplierService:
         async def _find_frame_or_page(p: Page) -> Optional[Page | Frame]:
             for frame in p.frames:
                 f_url = (frame.url or "").lower()
-                if any(ats in f_url for ats in ["greenhouse", "lever.co", "ashbyhq", "workday", "smartrecruiters"]):
+                if any(ats in f_url for ats in ["greenhouse", "lever.co", "ashbyhq", "workday", "smartrecruiters", "bamboohr", "breezy", "recruitee", "zohorecruit"]):
                     if await _count_app_inputs(frame) >= 2:
                         return frame
             if await _count_app_inputs(p) >= 2:
                 return p
             for frame in p.frames:
-                if frame != p.main_frame and await _count_app_inputs(frame) >= 3:
+                if frame != p.main_frame and await _count_app_inputs(frame) >= 2:
                     return frame
             return None
+
+        async def _try_click_apply(curr_page: Page) -> Tuple[Page, bool]:
+            apply_res = await curr_page.evaluate(
+                """() => {
+                    const candidates = Array.from(document.querySelectorAll('a, button, [role="button"], input[type="submit"], input[type="button"]'));
+                    const patterns = [
+                        'apply for this job', 'apply now', 'apply to this job', 'apply to job',
+                        'apply for this position', 'apply for role', 'start application',
+                        'easy apply', 'apply online', 'apply here', 'apply'
+                    ];
+                    // Prefer Apply button inside an expanded card or main content over chrome
+                    for (const pat of patterns) {
+                        for (const el of candidates) {
+                            if (el.disabled || el.closest('nav, header, footer')) continue;
+                            const rect = el.getBoundingClientRect();
+                            if (rect.width === 0 || rect.height === 0) continue;
+                            const txt = (el.innerText || el.value || el.getAttribute('aria-label') || '').toLowerCase().replace(/\\s+/g, ' ').trim();
+                            if (!txt || txt.length > 48) continue;
+                            const matched = (txt === pat || (pat !== 'apply' && txt.includes(pat)) || (pat === 'apply' && /^apply\\b/.test(txt)));
+                            if (!matched) continue;
+                            const href = el.getAttribute('href') || '';
+                            if (href && /^https?:\\/\\//i.test(href) && !el.closest('[role="dialog"]')) {
+                                return { action: 'goto', href };
+                            }
+                            el.scrollIntoView({ block: 'center' });
+                            el.click();
+                            return { action: 'clicked', label: txt };
+                        }
+                    }
+                    return { action: 'none' };
+                }"""
+            )
+
+            next_page = curr_page
+            act = (apply_res or {}).get("action", "none")
+            if act == "goto" and apply_res.get("href"):
+                try:
+                    await next_page.goto(apply_res["href"], timeout=30000, wait_until="domcontentloaded")
+                    await next_page.wait_for_timeout(2500)
+                    return next_page, True
+                except Exception:
+                    return next_page, False
+            if act == "clicked":
+                pages_before = len(curr_page.context.pages)
+                await curr_page.wait_for_timeout(2500)
+                if len(curr_page.context.pages) > pages_before:
+                    next_page = curr_page.context.pages[-1]
+                    try:
+                        await next_page.wait_for_load_state("domcontentloaded", timeout=15000)
+                        await next_page.wait_for_timeout(1800)
+                    except Exception:
+                        pass
+                return next_page, True
+            return next_page, False
+
+        async def _try_open_matching_job_card(curr_page: Page) -> Tuple[Page, str]:
+            kw_data = self._build_role_keywords(profile, preferred_role_title)
+            pick_res = await curr_page.evaluate(
+                """(kwData) => {
+                    const preferred = (kwData.preferred || '').toLowerCase().trim();
+                    const roles = (kwData.target_roles || []).map(x => x.toLowerCase());
+                    const skills = (kwData.skills || []).map(x => x.toLowerCase());
+                    const badNav = /^(home|about|about us|careers|jobs|services|products|blog|blogs|contact|contact us|privacy|terms|login|sign in|search|filters?)$/i;
+
+                    const scoreTitle = (title) => {
+                        const tl = title.toLowerCase();
+                        let s = 1;
+                        if (preferred && tl === preferred) s += 200;
+                        else if (preferred && (tl.includes(preferred) || preferred.includes(tl))) s += 120;
+                        for (const r of roles) {
+                            for (const w of r.split(/[\\s/,|&-]+/).filter(x => x.length >= 3)) {
+                                if (tl.includes(w)) s += 20;
+                            }
+                        }
+                        for (const sk of skills) {
+                            if (sk.length >= 2 && tl.includes(sk)) s += 10;
+                        }
+                        if (/engineer|developer|devops|cloud|linux|sre|architect|admin|analyst|software|qa|backend|fullstack|data/i.test(tl)) s += 5;
+                        return s;
+                    };
+
+                    const candidates = [];
+                    const seenTitles = new Set();
+
+                    // Strategy 1: Links that look like individual job postings
+                    for (const a of Array.from(document.querySelectorAll('a[href]'))) {
+                        if (a.closest('nav, header, footer')) continue;
+                        const r = a.getBoundingClientRect();
+                        if (r.width === 0 || r.height === 0) continue;
+                        const href = (a.getAttribute('href') || '').trim();
+                        const tlHref = href.toLowerCase();
+                        const txt = (a.innerText || '').replace(/\\s+/g, ' ').trim();
+                        if (!txt || txt.length < 4 || txt.length > 110 || badNav.test(txt)) continue;
+                        const looksLikeJobHref = /(\\/jobs?\\/|\\/careers?\\/.+|\\/positions?\\/|\\/openings?\\/|\\/roles?\\/|greenhouse\\.io|lever\\.co|ashbyhq\\.com|workday|smartrecruiters|breezy|bamboohr|zohorecruit)/i.test(tlHref);
+                        if (!looksLikeJobHref) continue;
+                        const heading = a.querySelector('h1, h2, h3, h4');
+                        const title = (heading ? heading.innerText : txt).replace(/\\s+/g, ' ').trim().split('\\n')[0].slice(0, 90);
+                        if (!title || badNav.test(title) || seenTitles.has(title.toLowerCase())) continue;
+                        seenTitles.add(title.toLowerCase());
+                        candidates.push({ title, score: scoreTitle(title) + 12, kind: 'href', el: a, href: a.href || href });
+                    }
+
+                    // Strategy 2: Job listing cards with heading (h2/h3/h4) + action button (expand/view/apply/arrow) or clickable card
+                    for (const h of Array.from(document.querySelectorAll('h2, h3, h4'))) {
+                        if (h.closest('nav, header, footer')) continue;
+                        const hr = h.getBoundingClientRect();
+                        if (hr.width === 0 || hr.height === 0) continue;
+                        const title = (h.innerText || '').replace(/\\s+/g, ' ').trim();
+                        if (!title || title.length < 4 || title.length > 90 || badNav.test(title)) continue;
+                        const card = h.closest('[class*="card" i], [class*="job" i], [class*="role" i], [class*="position" i], [class*="border" i], li, article, section > div > div');
+                        if (!card) continue;
+                        const cardText = (card.innerText || '').trim();
+                        if (cardText.length > 1200) continue; // Avoid capturing huge wrapper sections
+                        const btn = card.querySelector('button, a, [role="button"]');
+                        if (!btn) continue;
+                        const br = btn.getBoundingClientRect();
+                        if (br.width === 0 || br.height === 0) continue;
+                        const aria = (btn.getAttribute('aria-label') || '').toLowerCase();
+                        const btnTxt = (btn.innerText || '').toLowerCase();
+                        const hasCardCta = /expand|view|detail|apply|open|more|select/.test(aria + ' ' + btnTxt) || Boolean(btn.querySelector('svg'));
+                        if (!hasCardCta) continue;
+                        if (seenTitles.has(title.toLowerCase())) continue;
+                        seenTitles.add(title.toLowerCase());
+                        const extra = /engineer|developer|devops|cloud|linux|data|qa|intern|manager|architect|analyst|designer|consultant/i.test(title) ? 15 : 0;
+                        candidates.push({ title, score: scoreTitle(title) + extra, kind: 'button', el: btn });
+                    }
+
+                    if (!candidates.length) return { found: false };
+                    candidates.sort((a, b) => b.score - a.score);
+                    const best = candidates[0];
+                    best.el.scrollIntoView({ block: 'center' });
+                    if (best.kind === 'href' && best.href && /^https?:\\/\\//i.test(best.href)) {
+                        // Also allow direct navigation if external ATS link
+                        return { found: true, action: 'goto', href: best.href, title: best.title };
+                    }
+                    best.el.click();
+                    return { found: true, action: 'clicked', title: best.title };
+                }""",
+                kw_data,
+            )
+            if not pick_res or not pick_res.get("found"):
+                return curr_page, ""
+
+            role_title = str(pick_res.get("title") or "").strip()
+            next_page = curr_page
+            if pick_res.get("action") == "goto" and pick_res.get("href"):
+                try:
+                    await next_page.goto(pick_res["href"], timeout=30000, wait_until="domcontentloaded")
+                    await next_page.wait_for_timeout(2500)
+                except Exception:
+                    pass
+            else:
+                pages_before = len(curr_page.context.pages)
+                await curr_page.wait_for_timeout(2200)
+                if len(curr_page.context.pages) > pages_before:
+                    next_page = curr_page.context.pages[-1]
+                    try:
+                        await next_page.wait_for_load_state("domcontentloaded", timeout=15000)
+                        await next_page.wait_for_timeout(1800)
+                    except Exception:
+                        pass
+            return next_page, role_title
 
         # 1. Check embedded ATS iframes or direct form on landing page
         found = await _find_frame_or_page(page)
         if found:
-            return page, found
+            return page, found, selected_role_title
+
+        # Ensure lazy-loaded React/Next/SPA career sections have hydrated into the DOM
+        try:
+            await page.wait_for_timeout(1200)
+            await page.evaluate("window.scrollTo(0, Math.min(document.body.scrollHeight * 0.55, 1600))")
+            await page.wait_for_timeout(800)
+            found = await _find_frame_or_page(page)
+            if found:
+                return page, found, selected_role_title
+        except Exception:
+            pass
 
         # 2. Ashby SPA convention: append /application if on a posting URL
         if "jobs.ashbyhq.com" in url.lower() and not url.rstrip("/").endswith("/application"):
@@ -1055,82 +1320,108 @@ class CareerLinkApplierService:
                 await page.wait_for_timeout(1200)
                 found = await _find_frame_or_page(page)
                 if found:
-                    return page, found
+                    return page, found, selected_role_title
             except Exception:
                 pass
 
-        # 3. Locate and click an Apply button/link (handling same-tab redirect OR new-tab target="_blank")
-        apply_href = await page.evaluate(
-            """() => {
-                const candidates = Array.from(document.querySelectorAll('a, button, [role="button"], input[type="submit"]'));
-                const patterns = ['apply for this job', 'apply now', 'apply to this job', 'apply to job', 'start application', 'easy apply', 'apply online', 'apply'];
-                for (const pat of patterns) {
-                    for (const el of candidates) {
-                        const rect = el.getBoundingClientRect();
-                        if (rect.width === 0 || rect.height === 0) continue;
-                        const txt = (el.innerText || el.value || el.getAttribute('aria-label') || '').toLowerCase().trim();
-                        if (!txt || txt.length > 45) continue;
-                        if (txt === pat || (pat !== 'apply' && txt.includes(pat)) || (pat === 'apply' && /\\bapply\\b/.test(txt))) {
-                            const href = el.getAttribute('href') || '';
-                            if (href && href.startsWith('http')) return href;
-                            el.scrollIntoView({block: 'center'});
-                            el.click();
-                            return '__CLICKED__';
-                        }
-                    }
-                }
-                return null;
-            }"""
-        )
+        # 3. Decide whether landing page is a multi-job board or a single-role JD page
+        is_multi_job_board = False
+        try:
+            is_multi_job_board = await page.evaluate(
+                """() => {
+                    const applyBtns = Array.from(document.querySelectorAll('a, button, [role="button"]')).filter(el => {
+                        if (el.closest('nav, header, footer')) return false;
+                        const r = el.getBoundingClientRect();
+                        if (r.width === 0 || r.height === 0) return false;
+                        const txt = (el.innerText || el.getAttribute('aria-label') || '').toLowerCase().trim();
+                        return /^apply(\\b|\\s)/.test(txt) || /expand job|view job|view details/.test(txt);
+                    });
+                    return applyBtns.length >= 2;
+                }"""
+            )
+        except Exception:
+            is_multi_job_board = False
 
         active_page = page
-        if apply_href and apply_href != "__CLICKED__":
-            try:
-                await active_page.goto(apply_href, timeout=30000, wait_until="domcontentloaded")
-                await active_page.wait_for_timeout(2500)
-            except Exception:
-                pass
-        elif apply_href == "__CLICKED__":
-            pages_before = len(page.context.pages)
-            await page.wait_for_timeout(2800)
-            if len(page.context.pages) > pages_before:
-                active_page = page.context.pages[-1]
-                try:
-                    await active_page.wait_for_load_state("domcontentloaded", timeout=15000)
-                    await active_page.wait_for_timeout(2000)
-                except Exception:
-                    pass
+        if not is_multi_job_board:
+            # Try direct Apply CTA first on single-job description pages
+            active_page, clicked_apply = await _try_click_apply(active_page)
+            if clicked_apply:
+                found_after = await _find_frame_or_page(active_page)
+                if found_after:
+                    return active_page, found_after, selected_role_title
 
-        found_after = await _find_frame_or_page(active_page)
-        if found_after:
-            return active_page, found_after
+        # 4. Career directory / multi-job listing page (or no standalone Apply button found):
+        #    Pick & open best-matching job card against candidate profile, then click Apply if needed
+        active_page, picked_title = await _try_open_matching_job_card(active_page)
+        if picked_title:
+            selected_role_title = picked_title
+            if logs is not None:
+                logs.append({
+                    "timestamp": now_iso(),
+                    "action": "BOARD_ROLE_SELECTED",
+                    "details": f"Opened matching career listing '{picked_title}' on job board.",
+                    "status": "info",
+                })
+            found_card = await _find_frame_or_page(active_page)
+            if found_card:
+                return active_page, found_card, selected_role_title
 
-        return active_page, active_page
+            # Expanding/opening the job card often reveals the 'Apply Now' CTA or form
+            active_page, clicked_apply_after_card = await _try_click_apply(active_page)
+            if clicked_apply_after_card:
+                found_modal = await _find_frame_or_page(active_page)
+                if found_modal:
+                    return active_page, found_modal, selected_role_title
+
+        # Final fallback if multi-job card match skipped a lone Apply CTA
+        if is_multi_job_board:
+            active_page, clicked_apply_fallback = await _try_click_apply(active_page)
+            if clicked_apply_fallback:
+                found_fb = await _find_frame_or_page(active_page)
+                if found_fb:
+                    return active_page, found_fb, selected_role_title
+
+        return active_page, active_page, selected_role_title
 
     async def _extract_job_metadata_and_fields(
-        self, scope: Page | Frame, page: Page, url: str
+        self,
+        scope: Page | Frame,
+        page: Page,
+        url: str,
+        selected_role_title: str = "",
     ) -> Tuple[Dict[str, str], List[Dict[str, Any]]]:
-        """Extracts job title, company, location, JD text, and all visible form controls."""
+        """Extracts job title, company, location, JD text, and real application form controls."""
         meta = await page.evaluate(
-            """() => {
+            """(selectedRoleTitle) => {
                 const titleTag = document.title || '';
                 const h1 = document.querySelector('h1');
                 const h1Text = h1 ? h1.innerText.trim() : '';
+                const modalTitleEl = document.querySelector('[role="dialog"] h1, [role="dialog"] h2, [role="dialog"] h3, [aria-modal="true"] h2, [aria-modal="true"] h3');
+                const modalTitle = modalTitleEl ? modalTitleEl.innerText.trim() : '';
                 const ogSite = document.querySelector('meta[property="og:site_name"]')?.getAttribute('content') || '';
-                const mainEl = document.querySelector('main, [role="main"], article, .job-description, #content') || document.body;
+                const mainEl = document.querySelector('[role="dialog"], main, [role="main"], article, .job-description, #content') || document.body;
                 const jdText = mainEl ? mainEl.innerText.trim() : '';
-                return { titleTag, h1Text, ogSite, jdText: jdText.slice(0, 6000) };
-            }"""
+                return { titleTag, h1Text, modalTitle, ogSite, selectedRoleTitle: selectedRoleTitle || '', jdText: jdText.slice(0, 6000) };
+            }""",
+            selected_role_title or "",
         )
 
         # Clean job title and company heuristics
-        raw_title = meta.get("h1Text") or meta.get("titleTag") or "Software / DevOps Role"
+        sel_role = (meta.get("selectedRoleTitle") or "").strip()
+        h1_text = (meta.get("h1Text") or "").strip()
+        modal_title = (meta.get("modalTitle") or "").strip()
+        raw_title = sel_role or modal_title or h1_text or meta.get("titleTag") or "Software / DevOps Role"
+        if h1_text and not sel_role:
+            # Prefer cleaner modal heading if page <h1> is generic/long marketing copy
+            if modal_title and (len(h1_text) > 70 or h1_text.lower() in ["careers", "jobs", "join us", "work with us"]):
+                raw_title = modal_title
         company_name = meta.get("ogSite") or ""
 
         # Parse "Job Application for X at Company" or "Role @ Company"
         m_at = re.search(r'(?:job application for\s+)?(.+?)\s+(?:at|@|\||-)\s+([A-Za-z0-9\s.&_-]{2,40})$', meta.get("titleTag", ""), re.I)
         if m_at:
-            if not meta.get("h1Text"):
+            if not sel_role and not meta.get("h1Text"):
                 raw_title = m_at.group(1).strip()
             if not company_name or company_name.lower() in ["greenhouse", "lever", "ashby", "jobs"]:
                 company_name = m_at.group(2).strip()
@@ -1149,17 +1440,56 @@ class CareerLinkApplierService:
             """() => {
                 const results = [];
                 const seenSelectors = new Set();
-                const controls = Array.from(document.querySelectorAll('input, textarea, select'));
+
+                const isIgnorable = (el) => {
+                    const tag = el.tagName.toLowerCase();
+                    const type = tag === 'textarea' ? 'textarea' : (tag === 'select' ? 'select' : (el.type || 'text').toLowerCase());
+                    if (['hidden', 'submit', 'button', 'reset', 'search', 'image'].includes(type)) return true;
+                    const nameId = ((el.name || '') + ' ' + (el.id || '')).toLowerCase();
+                    if (nameId.includes('g-recaptcha') || nameId.includes('h-captcha') || nameId.includes('turnstile')) return true;
+                    if ((el.id || '').includes('iti-') && type === 'search') return true;
+                    if ((el.className || '').includes('requiredInput')) return true;
+                    const meta = (nameId + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+                    if (/search keyword|search job|newsletter|subscribe|cookie/.test(meta)) return true;
+                    if (el.closest('nav, header, footer, [role="search"], [class*="filter" i], [id*="filter" i]')) return true;
+                    return false;
+                };
+
+                // Pick the active application <form> or modal container if present, so sidebar filters outside <form> are ignored!
+                const scoreRoot = (root) => {
+                    const meta = ((root.id || '') + ' ' + (root.className || '')).toLowerCase();
+                    if (/search|filter|newsletter|subscribe|cookie/.test(meta)) return -100;
+                    const ctrls = Array.from(root.querySelectorAll('input, textarea, select')).filter(el => !isIgnorable(el));
+                    const nonToggle = ctrls.filter(el => !['checkbox', 'radio'].includes((el.type || '').toLowerCase()));
+                    if (nonToggle.length === 0) return -10;
+                    let s = ctrls.length;
+                    if (ctrls.some(el => (el.type || '').toLowerCase() === 'file')) s += 15;
+                    if (ctrls.some(el => (el.type || '').toLowerCase() === 'email')) s += 8;
+                    if (ctrls.some(el => el.tagName.toLowerCase() === 'textarea')) s += 6;
+                    if (root.matches('[role="dialog"], [aria-modal="true"]')) s += 4;
+                    return s;
+                };
+
+                const containerCandidates = Array.from(document.querySelectorAll('form, [role="dialog"], [aria-modal="true"]'))
+                    .filter(c => c.getBoundingClientRect().height > 20)
+                    .map(c => ({ el: c, score: scoreRoot(c) }))
+                    .filter(x => x.score >= 2)
+                    .sort((a, b) => b.score - a.score);
+
+                const activeRoot = containerCandidates.length ? containerCandidates[0].el : null;
+                let controls = Array.from((activeRoot || document).querySelectorAll('input, textarea, select'));
+                if (!activeRoot) {
+                    // Fallback document-wide: still exclude unlabelled checkboxes/filter controls outside forms
+                    controls = controls.filter(el => !isIgnorable(el));
+                }
 
                 const getLabel = (el) => {
-                    // 1. explicit label[for]
                     if (el.id) {
                         try {
                             const lbl = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
                             if (lbl && lbl.innerText.trim()) return lbl.innerText.trim();
                         } catch (e) {}
                     }
-                    // 2. aria-label / aria-labelledby
                     const aria = el.getAttribute('aria-label');
                     if (aria && aria.trim()) return aria.trim();
                     const ariaBy = el.getAttribute('aria-labelledby');
@@ -1167,12 +1497,10 @@ class CareerLinkApplierService:
                         const ref = document.getElementById(ariaBy.split(' ')[0]);
                         if (ref && ref.innerText.trim()) return ref.innerText.trim();
                     }
-                    // 3. wrapping label
                     const closestLbl = el.closest('label');
                     if (closestLbl && closestLbl.innerText.trim()) return closestLbl.innerText.trim();
-                    // 4. nearest field wrapper label/span/p/div
                     const container = el.closest('.field, .form-field, [class*="field" i], [class*="question" i], [class*="input" i], div');
-                    if (container) {
+                    if (container && container.querySelectorAll('input:not([type="hidden"]), textarea, select').length === 1) {
                         const lbl = container.querySelector('label, legend, p, span');
                         if (lbl && lbl !== el && lbl.innerText && lbl.innerText.trim().length < 220) {
                             return lbl.innerText.trim();
@@ -1181,13 +1509,53 @@ class CareerLinkApplierService:
                     return el.placeholder || el.name || el.id || '';
                 };
 
-                controls.forEach((el, idx) => {
+                const buildUniqueSelector = (el) => {
+                    const tag = el.tagName.toLowerCase();
+                    if (el.id) {
+                        const idSel = `${tag}[id="${el.id.replace(/"/g, '\\"')}"]`;
+                        try {
+                            if (document.querySelectorAll(idSel).length === 1) return idSel;
+                        } catch (e) {}
+                    }
+                    if (el.name) {
+                        const nameSel = el.type === 'radio' && el.value
+                            ? `${tag}[name="${el.name.replace(/"/g, '\\"')}"][value="${el.value.replace(/"/g, '\\"')}"]`
+                            : `${tag}[name="${el.name.replace(/"/g, '\\"')}"]`;
+                        try {
+                            if (document.querySelectorAll(nameSel).length === 1) return nameSel;
+                        } catch (e) {}
+                    }
+                    // Build real CSS structural path using sibling :nth-of-type
+                    const parts = [];
+                    let cur = el;
+                    while (cur && cur.nodeType === 1 && cur.tagName.toLowerCase() !== 'html') {
+                        const cTag = cur.tagName.toLowerCase();
+                        if (cur.id) {
+                            const escId = cur.id.replace(/"/g, '\\"');
+                            try {
+                                if (document.querySelectorAll(`[id="${escId}"]`).length === 1) {
+                                    parts.unshift(`${cTag}[id="${escId}"]`);
+                                    break;
+                                }
+                            } catch (e) {}
+                        }
+                        let sameTagIdx = 1;
+                        let sib = cur.previousElementSibling;
+                        while (sib) {
+                            if (sib.tagName === cur.tagName) sameTagIdx++;
+                            sib = sib.previousElementSibling;
+                        }
+                        parts.unshift(`${cTag}:nth-of-type(${sameTagIdx})`);
+                        if (cTag === 'form' || cTag === 'body') break;
+                        cur = cur.parentElement;
+                    }
+                    return parts.join(' > ');
+                };
+
+                controls.forEach((el) => {
+                    if (isIgnorable(el)) return;
                     const tag = el.tagName.toLowerCase();
                     const type = tag === 'textarea' ? 'textarea' : (tag === 'select' ? 'select' : (el.type || 'text').toLowerCase());
-                    if (['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) return;
-                    if ((el.name || '').includes('g-recaptcha') || (el.id || '').includes('g-recaptcha')) return;
-                    if ((el.id || '').includes('iti-') && (el.type || '') === 'search') return; // intl-tel-input search box
-                    if ((el.className || '').includes('requiredInput')) return; // React-Select internal required shim
 
                     const rect = el.getBoundingClientRect();
                     const isFile = type === 'file';
@@ -1202,15 +1570,8 @@ class CareerLinkApplierService:
                         return;
                     }
 
-                    let selector = '';
-                    if (el.id) {
-                        selector = `${tag}[id="${el.id.replace(/"/g, '\\"')}"]`;
-                    } else if (el.name) {
-                        selector = `${tag}[name="${el.name.replace(/"/g, '\\"')}"]`;
-                    } else {
-                        selector = `${tag}:nth-of-type(${idx + 1})`;
-                    }
-                    if (seenSelectors.has(selector) && type !== 'radio') return;
+                    const selector = buildUniqueSelector(el);
+                    if (!selector || (seenSelectors.has(selector) && type !== 'radio')) return;
                     seenSelectors.add(selector);
 
                     let label = getLabel(el).replace(/\\s+/g, ' ').trim();
@@ -1499,8 +1860,8 @@ class CareerLinkApplierService:
                         }
                     auth_handled = True
 
-                # Resolve form iframe or click Apply button (may redirect or open new tab)
-                page, scope = await self._resolve_form_scope(page, url)
+                # Resolve form iframe or click Apply button / open matching job card (may redirect or open modal/tab)
+                page, scope, selected_role_title = await self._resolve_form_scope(page, url, profile=profile, logs=logs)
                 effective_url = page.url or url
                 if effective_url != url:
                     logs.append({
@@ -1537,9 +1898,9 @@ class CareerLinkApplierService:
                                 "logs": logs,
                                 "fields": [],
                             }
-                        page, scope = await self._resolve_form_scope(page, effective_url)
+                        page, scope, selected_role_title = await self._resolve_form_scope(page, effective_url, profile=profile, logs=logs)
 
-                meta, raw_fields = await self._extract_job_metadata_and_fields(scope, page, effective_url)
+                meta, raw_fields = await self._extract_job_metadata_and_fields(scope, page, effective_url, selected_role_title=selected_role_title)
                 logs.append({
                     "timestamp": now_iso(),
                     "action": "FORM_INSPECTED",
@@ -1680,7 +2041,12 @@ class CareerLinkApplierService:
         orig_doc = (await db.execute(doc_query)).scalars().first()
         orig_pdf_path = (
             orig_doc.file_path
-            if orig_doc and orig_doc.file_path and os.path.exists(orig_doc.file_path)
+            if (
+                orig_doc
+                and orig_doc.file_path
+                and os.path.exists(orig_doc.file_path)
+                and orig_doc.file_path.lower().endswith(".pdf")
+            )
             else None
         )
 
@@ -1795,7 +2161,10 @@ class CareerLinkApplierService:
                                 imap_configured=default_pwd_info.get("imap_configured", False),
                             )
 
-                    page, scope = await self._resolve_form_scope(page, url)
+                    preferred_role = (job_rec.title or job_title or "").strip()
+                    page, scope, _ = await self._resolve_form_scope(
+                        page, url, profile=profile, preferred_role_title=preferred_role, logs=logs
+                    )
                     effective_submit_url = page.url or url
                     if effective_submit_url != url:
                         domain = _extract_domain(effective_submit_url)
@@ -1824,7 +2193,9 @@ class CareerLinkApplierService:
                                     status_override="otp_required" if is_otp else "needs_review",
                                     imap_configured=default_pwd_info.get("imap_configured", False),
                                 )
-                            page, scope = await self._resolve_form_scope(page, effective_submit_url)
+                            page, scope, _ = await self._resolve_form_scope(
+                                page, effective_submit_url, profile=profile, preferred_role_title=preferred_role, logs=logs
+                            )
                     filled_count = 0
 
                     for f in fields:
@@ -1848,9 +2219,11 @@ class CareerLinkApplierService:
 
                         try:
                             loc: Locator = scope.locator(selector).first
+                            if await loc.count() == 0 and f.get("placeholder"):
+                                loc = scope.get_by_placeholder(str(f["placeholder"])).first
                             if ftype == "file":
                                 if f.get("source") != "optional_file" and resume_pdf_path and os.path.exists(resume_pdf_path):
-                                    await loc.set_input_files(resume_pdf_path)
+                                    await loc.set_input_files(resume_pdf_path, timeout=5000)
                                     filled_count += 1
                                     pdf_name = os.path.basename(resume_pdf_path)
                                     logs.append({"timestamp": now_iso(), "action": "FILE_UPLOADED", "details": f"Uploaded PDF ({pdf_name}) to '{lbl}'", "status": "success"})
@@ -1865,11 +2238,11 @@ class CareerLinkApplierService:
                                     })
                             elif ftype == "checkbox":
                                 should_check = str(val).lower() in ["true", "yes", "1", "checked"]
-                                is_checked = await loc.is_checked()
+                                is_checked = await loc.is_checked(timeout=3000)
                                 if should_check and not is_checked:
-                                    await loc.check(force=True)
+                                    await loc.check(force=True, timeout=3000)
                                 elif not should_check and is_checked:
-                                    await loc.uncheck(force=True)
+                                    await loc.uncheck(force=True, timeout=3000)
                                 filled_count += 1
                                 field_results.append({
                                     "label": lbl, "control_type": "checkbox", "source": f.get("source", "checkbox"),
@@ -1877,7 +2250,7 @@ class CareerLinkApplierService:
                                 })
                             elif ftype == "radio":
                                 if str(val).lower() in ["true", "yes", "1"]:
-                                    await loc.check(force=True)
+                                    await loc.check(force=True, timeout=3000)
                                     filled_count += 1
                                     field_results.append({
                                         "label": lbl, "control_type": "radio", "source": f.get("source", "profile"),
@@ -1891,9 +2264,9 @@ class CareerLinkApplierService:
                             elif f.get("tag") == "select":
                                 if str(val).strip():
                                     try:
-                                        await loc.select_option(value=str(val))
+                                        await loc.select_option(value=str(val), timeout=3000)
                                     except Exception:
-                                        await loc.select_option(label=str(val))
+                                        await loc.select_option(label=str(val), timeout=3000)
                                     filled_count += 1
                                     field_results.append({
                                         "label": lbl, "control_type": "select", "source": f.get("source", "profile"),
@@ -1906,10 +2279,10 @@ class CareerLinkApplierService:
                                     })
                             elif f.get("role") == "combobox":
                                 if str(val).strip():
-                                    await loc.click()
-                                    await loc.fill(str(val))
+                                    await loc.click(timeout=3000)
+                                    await loc.fill(str(val), timeout=3000)
                                     await page.wait_for_timeout(400)
-                                    await loc.press("Enter")
+                                    await loc.press("Enter", timeout=3000)
                                     filled_count += 1
                                     field_results.append({
                                         "label": lbl, "control_type": "dropdown", "source": f.get("source", "profile"),
@@ -1922,7 +2295,7 @@ class CareerLinkApplierService:
                                     })
                             else:
                                 if str(val).strip():
-                                    await loc.fill(str(val))
+                                    await loc.fill(str(val), timeout=3000)
                                     filled_count += 1
                                     field_results.append({
                                         "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),

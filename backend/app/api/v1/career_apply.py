@@ -9,7 +9,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.core.security import decode_access_token
 from app.models.user import User
 from app.models.profile import UserProfile
 from app.api.v1.auth import get_current_user
@@ -76,17 +75,19 @@ async def _load_full_profile(db: AsyncSession, user_id: str) -> UserProfile:
     return profile
 
 
-def _verify_token_prefix(token: Optional[str], authorization: Optional[str]) -> str:
+async def _verify_token_prefix(
+    token: Optional[str],
+    authorization: Optional[str],
+    db: AsyncSession,
+) -> str:
     raw_token = token
     if not raw_token and authorization and authorization.lower().startswith("bearer "):
         raw_token = authorization.split(" ", 1)[1].strip()
     if not raw_token:
         raise HTTPException(status_code=401, detail="Authentication required.")
 
-    decoded = decode_access_token(raw_token)
-    if not decoded or not decoded.get("sub"):
-        raise HTTPException(status_code=401, detail="Invalid token.")
-    return str(decoded["sub"])[:8]
+    user = await get_current_user(token=raw_token, db=db)
+    return str(user.id)[:8]
 
 
 @router.post("/inspect")
@@ -227,9 +228,10 @@ async def get_screenshot(
     filename: str,
     token: Optional[str] = Query(None),
     authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
 ):
     """Serves user-scoped Playwright preview/verification screenshots."""
-    user_prefix = _verify_token_prefix(token, authorization)
+    user_prefix = await _verify_token_prefix(token, authorization, db)
     safe_name = os.path.basename(filename)
     if not re.match(r"^[a-zA-Z0-9_.-]+\.png$", safe_name) or f"_{user_prefix}_" not in safe_name:
         raise HTTPException(status_code=403, detail="Access denied to screenshot.")
@@ -246,9 +248,10 @@ async def download_audit_doc(
     filename: str,
     token: Optional[str] = Query(None),
     authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
 ):
     """Downloads the DOCX Career Page Fill Audit Report containing all filled values & screenshots."""
-    user_prefix = _verify_token_prefix(token, authorization)
+    user_prefix = await _verify_token_prefix(token, authorization, db)
     safe_name = os.path.basename(filename)
     if not re.match(r"^[a-zA-Z0-9_.-]+\.docx$", safe_name) or f"_{user_prefix}_" not in safe_name:
         raise HTTPException(status_code=403, detail="Access denied to audit document.")
