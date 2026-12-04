@@ -40,6 +40,9 @@ export default function TelegramPage() {
 
   useEffect(() => {
     setUser(getUser());
+    api.getMe().then((u) => {
+      if (u) setUser(u);
+    }).catch(() => {});
     loadStatus();
   }, []);
 

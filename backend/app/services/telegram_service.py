@@ -226,28 +226,55 @@ class TelegramBotService:
             return True, (
                 f"✅ <b>Account Successfully Connected!</b>\n\n"
                 f"Welcome, <b>{user.full_name}</b> (<code>{user.email}</code>)!\n\n"
-                f"Your Telegram is now linked to your AgentHunt dashboard.\n\n"
-                f"📌 <b>Next Steps:</b>\n"
-                f"Share or paste any:\n"
-                f"• <b>LinkedIn Job Link</b> (e.g. <code>https://www.linkedin.com/jobs/...</code>)\n"
-                f"• <b>Career / Apply URL</b>\n"
-                f"• <b>Job Description (JD)</b> text\n\n"
-                f"⚡ <b>What I do automatically:</b>\n"
-                f"1. Evaluate ATS match score against your profile (85% rule)\n"
-                f"2. Compile an ATS-tailored resume PDF if score &lt; 85%\n"
-                f"3. Draft a recruiter outreach email with 1-click SMTP and Gmail Web buttons\n"
-                f"4. Send a notification report to your inbox!"
+                f"Your Telegram is now linked to your JobOrbit account.\n\n"
+                f"📌 <b>What you can send here:</b>\n"
+                f"• <b>Any Career / Job URL</b> → Opens website, clicks Apply, fills all textboxes &amp; cover letter, checks 85% ATS rule, and submits or exports a DOCX Audit Report.\n"
+                f"• <b>Recruiter Email Lead</b> → Drafts a tailored pitch with 1-click SMTP dispatch.\n\n"
+                f"💡 Type <code>/signout</code> anytime to switch to another account!"
             )
 
     async def unlink_account(self, chat_id: int) -> str:
+        self._pending_otp_sessions.pop(chat_id, None)
         async with AsyncSessionLocal() as db:
             query = select(User).where(User.telegram_chat_id == str(chat_id))
-            user = (await db.execute(query)).scalars().first()
-            if user:
-                user.telegram_chat_id = None
+            users = (await db.execute(query)).scalars().all()
+            if users:
+                emails = [u.email for u in users if u.email]
+                for u in users:
+                    for did in [k for k, v in self._career_drafts.items() if v.get("user_id") == u.id]:
+                        self._career_drafts.pop(did, None)
+                    u.telegram_chat_id = None
                 await db.commit()
-                return "✅ Your Telegram account has been disconnected from AgentHunt AI."
-            return "No account was linked to this chat."
+                acct = f" (<code>{', '.join(emails)}</code>)" if emails else ""
+                return (
+                    f"🔓 <b>Signed Out Successfully!</b>\n\n"
+                    f"Your Telegram chat has been disconnected from{acct}.\n\n"
+                    f"👉 <b>To sign in with another account:</b>\n"
+                    f"1️⃣ Log into that account at <code>http://103.135.121.152:5443/telegram</code>\n"
+                    f"2️⃣ Click <b>Generate Connect Code</b>\n"
+                    f"3️⃣ Send the 6-digit code here (e.g. <code>/link 123456</code> or tap the connect link)."
+                )
+            return (
+                "ℹ️ No account is currently linked to this Telegram chat.\n\n"
+                "Open <code>http://103.135.121.152:5443/telegram</code> to generate a Connect Code and sign in."
+            )
+
+    async def register_bot_commands(self):
+        if not TOKEN:
+            return
+        commands = [
+            {"command": "start", "description": "Check linked account & usage guide"},
+            {"command": "status", "description": "View active signed-in account"},
+            {"command": "signout", "description": "Sign out and switch to another account"},
+            {"command": "unlink", "description": "Disconnect Telegram from current account"},
+            {"command": "backdoor", "description": "View startup founder outreach leads"},
+            {"command": "email", "description": "Force recruiter email pitch mode"},
+        ]
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                await client.post(f"{TELEGRAM_API}/setMyCommands", json={"commands": commands})
+        except Exception as e:
+            logger.debug(f"setMyCommands failed: {e}")
 
     async def download_telegram_photo(self, file_id: str) -> Optional[bytes]:
         """Download high-resolution photo from Telegram Bot API."""
@@ -1121,6 +1148,11 @@ class TelegramBotService:
         chat_id = callback["message"]["chat"]["id"]
 
         self.answer_callback_query(cb_id)
+        if data == "tg_signout":
+            msg_resp = await self.unlink_account(chat_id)
+            self.send_message(chat_id, msg_resp)
+            return
+
         user = await self.get_user_by_chat_id(chat_id)
         if not user:
             self.send_message(chat_id, "🔒 Please link your account before dispatching applications.")
@@ -1294,6 +1326,7 @@ class TelegramBotService:
 
         self.is_running = True
         logger.info("Starting Telegram Bot listener for @JobApplyHashbot (single worker lock acquired)...")
+        await self.register_bot_commands()
         offset = 0
 
         while self.is_running:
@@ -1330,10 +1363,38 @@ class TelegramBotService:
                                 if not text:
                                     continue
 
-                                # 1. Check if user typed /unlink
-                                if text.lower().startswith("/unlink") or text.lower() == "unlink":
+                                # 1. Sign Out / Unlink / Switch Account commands (always checked first)
+                                cmd_lower = text.lower().strip()
+                                if (
+                                    cmd_lower.startswith(("/unlink", "/signout", "/logout", "/switch"))
+                                    or cmd_lower in {"unlink", "signout", "sign out", "logout", "log out", "switch account", "disconnect"}
+                                ):
                                     msg_resp = await self.unlink_account(chat_id)
                                     self.send_message(chat_id, msg_resp)
+                                    continue
+
+                                # 1A. Account status / whoami check
+                                if cmd_lower.startswith(("/status", "/account")) or cmd_lower in {"status", "whoami", "account"}:
+                                    user = await self.get_user_by_chat_id(chat_id)
+                                    if not user:
+                                        self.send_message(
+                                            chat_id,
+                                            "🔒 <b>Not Signed In</b>\n\n"
+                                            "Open <code>http://103.135.121.152:5443/telegram</code> to generate a Connect Code and send <code>/link &lt;CODE&gt;</code> here."
+                                        )
+                                    else:
+                                        self.send_message(
+                                            chat_id,
+                                            f"✅ <b>Currently Signed In</b>\n\n"
+                                            f"<b>Name:</b> {user.full_name}\n"
+                                            f"<b>Email:</b> <code>{user.email}</code>\n\n"
+                                            f"Send any career URL to auto-fill &amp; apply, or tap below to switch accounts:",
+                                            reply_markup={
+                                                "inline_keyboard": [[
+                                                    {"text": "🚪 Sign Out / Switch Account", "callback_data": "tg_signout"}
+                                                ]]
+                                            },
+                                        )
                                     continue
 
                                 # 1B. Check if user requested Backdoor / Founders
@@ -1416,15 +1477,16 @@ class TelegramBotService:
                                     self.send_message(
                                         chat_id,
                                         f"👋 <b>Hello {user.full_name}!</b>\n\n"
-                                        f"Your account (<code>{user.email}</code>) is connected and ready.\n\n"
-                                        f"📌 <b>To apply for a job:</b>\n"
-                                        f"• Send or paste a <b>LinkedIn job link</b> (e.g. <code>https://www.linkedin.com/jobs/...</code>)\n"
-                                        f"• Or paste the complete <b>Job Description (JD)</b>\n\n"
-                                        f"⚡ <b>What I do automatically:</b>\n"
-                                        f"1. <b>ATS Scoring</b>: Check match score against your profile (85% threshold rule)\n"
-                                        f"2. <b>Resume Tailoring</b>: Generate a custom ATS-optimized PDF resume if score &lt; 85%\n"
-                                        f"3. <b>Recruiter Email</b>: Compose an outreach pitch with 1-click SMTP dispatch and Gmail Web buttons\n\n"
-                                        f"👉 Go ahead and paste a job link or description now!"
+                                        f"Signed in as: <code>{user.email}</code>\n\n"
+                                        f"📌 <b>How to apply on any career site:</b>\n"
+                                        f"• Paste any <b>Career / Job Link</b> (<code>https://...</code>) → I open the page, click Apply, fill all textboxes &amp; cover letter, check 85% ATS rule, send you a preview screenshot + <code>.docx</code> Audit Report, and submit on your tap.\n"
+                                        f"• Or paste a recruiter email post (<code>hr@company.com</code>) for direct email outreach.\n\n"
+                                        f"👉 Paste a career link now, or tap below / type <code>/signout</code> to switch accounts:",
+                                        reply_markup={
+                                            "inline_keyboard": [[
+                                                {"text": "🚪 Sign Out / Switch Account", "callback_data": "tg_signout"}
+                                            ]]
+                                        },
                                     )
                                     continue
 
