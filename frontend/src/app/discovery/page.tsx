@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Search, Play, RotateCw, Radar, Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
-import { loadCareerPreferences } from '@/lib/preferences';
+import { INDIAN_CITIES, loadCareerPreferences } from '@/lib/preferences';
 import JobCard from '@/components/JobCard';
 import {
   JobDetailModal,
@@ -35,7 +35,8 @@ export default function JobDiscoveryPage() {
   const [crawlingAts, setCrawlingAts] = useState(false);
   const [ingestingAlerts, setIngestingAlerts] = useState(false);
   const [favoriteFields, setFavoriteFields] = useState<string[]>([]);
-  const [preferredLocation, setPreferredLocation] = useState('India / Remote');
+  const [preferredLocation, setPreferredLocation] = useState('Bengaluru');
+  const [cityFilter, setCityFilter] = useState('');
 
   useEffect(() => {
     const p = loadCareerPreferences();
@@ -74,11 +75,12 @@ export default function JobDiscoveryPage() {
   const triggerDiscovery = async () => {
     try {
       setDiscovering(true);
+      const targetCity = cityFilter || preferredLocation || 'India';
       const res = await api.triggerDiscovery({
         keywords: favoriteFields.length > 0 ? favoriteFields : undefined,
-        location: preferredLocation,
+        location: targetCity,
       });
-      toast.success(`Discovery complete: ${res.discovered_count} new jobs`, {
+      toast.success(`Discovery complete (${targetCity}): ${res.discovered_count} new jobs`, {
         description: `${res.duplicate_count} duplicate listings skipped.`,
       });
       loadJobs();
@@ -249,6 +251,20 @@ export default function JobDiscoveryPage() {
               <option value="google_jobs">Google Jobs / JSearch</option>
               <option value="career_pages">Direct ATS Boards</option>
               <option value="wellfound">Wellfound</option>
+            </Select>
+
+            <Select
+              value={cityFilter}
+              onChange={(e) => setCityFilter(e.target.value)}
+              aria-label="Filter by Indian city"
+              className="flex-1 sm:w-44"
+            >
+              <option value="">My City ({preferredLocation})</option>
+              {INDIAN_CITIES.map((city) => (
+                <option key={city} value={city}>
+                  {city}
+                </option>
+              ))}
             </Select>
 
             <Select

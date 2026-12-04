@@ -35,9 +35,9 @@ class JobDiscoveryEngine:
         user_id: Optional[str] = None,
         custom_keywords: Optional[List[str]] = None,
         sources: Optional[List[str]] = None,
-        location: str = "Remote"
+        location: str = "India"
     ) -> Dict[str, Any]:
-        """Executes a multi-source discovery run across live streams and APIs."""
+        """Executes a multi-source India-focused discovery run across live streams and APIs."""
         # Determine target search keywords
         keywords = custom_keywords or []
         profile = None
@@ -47,8 +47,10 @@ class JobDiscoveryEngine:
             profile = res.scalars().first()
             if profile and profile.target_roles and not keywords:
                 keywords = [r.strip() for r in profile.target_roles if r and r.strip()][:3]
-            if profile and profile.location and location == "Remote":
+            if profile and profile.location and location in ("Remote", "India"):
                 location = profile.location
+        if "india" not in (location or "").lower():
+            location = f"{location}, India" if location else "India"
 
         if not keywords:
             keywords = ["Software Engineer", "Full-Stack Developer", "Cloud Engineer"]

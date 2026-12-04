@@ -23,6 +23,7 @@ import { api } from '@/lib/api';
 import {
   CareerPreferences,
   POPULAR_FIELDS,
+  INDIAN_CITIES,
   EXPERIENCE_LABELS,
   loadCareerPreferences,
   saveCareerPreferences,
@@ -346,18 +347,38 @@ export default function FieldOnboardingFlow({
               </div>
 
               <div>
-                <Label htmlFor="onb-location">Current City / Preferred Location</Label>
+                <Label htmlFor="onb-location">Your City (India) *</Label>
                 <div className="relative">
                   <MapPin className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
-                  <Input
+                  <select
                     id="onb-location"
+                    value={INDIAN_CITIES.includes(preferredLocation) ? preferredLocation : 'custom'}
+                    onChange={(e) => {
+                      if (e.target.value !== 'custom') {
+                        setPreferredLocation(e.target.value);
+                      } else {
+                        setPreferredLocation('');
+                      }
+                    }}
+                    className="flex h-9 w-full rounded-md border border-line bg-surface pl-9 pr-3 text-sm text-ink shadow-card focus:border-brand-600 focus:outline-none"
+                  >
+                    {INDIAN_CITIES.map((city) => (
+                      <option key={city} value={city}>
+                        {city}
+                      </option>
+                    ))}
+                    <option value="custom">Other Indian City…</option>
+                  </select>
+                </div>
+                {!INDIAN_CITIES.includes(preferredLocation) && (
+                  <Input
                     type="text"
                     value={preferredLocation}
                     onChange={(e) => setPreferredLocation(e.target.value)}
-                    placeholder="e.g. Bengaluru / Remote"
-                    className="pl-9"
+                    placeholder="Enter your Indian city (e.g. Surat, Nagpur, Lucknow)"
+                    className="mt-2"
                   />
-                </div>
+                )}
               </div>
 
               <div>

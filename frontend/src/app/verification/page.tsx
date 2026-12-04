@@ -280,12 +280,17 @@ export default function VerificationPage() {
             <Select
               value={locationFilter}
               onChange={(e) => setLocationFilter(e.target.value)}
-              aria-label="Location filter"
+              aria-label="Indian city filter"
               className="text-xs"
             >
-              <option value="all">All Locations</option>
-              <option value="india">India</option>
-              <option value="remote">Remote (Open to India)</option>
+              <option value="all">All India</option>
+              <option value="bengaluru">Bengaluru</option>
+              <option value="mumbai">Mumbai</option>
+              <option value="pune">Pune</option>
+              <option value="hyderabad">Hyderabad</option>
+              <option value="delhi">Delhi NCR</option>
+              <option value="chennai">Chennai</option>
+              <option value="remote">Remote (India)</option>
             </Select>
 
             <Select

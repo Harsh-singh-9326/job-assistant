@@ -28,6 +28,23 @@ export const POPULAR_FIELDS = [
   'Sales & Growth',
 ];
 
+export const INDIAN_CITIES = [
+  'Bengaluru',
+  'Mumbai',
+  'Pune',
+  'Hyderabad',
+  'Delhi NCR (Gurugram / Noida)',
+  'Chennai',
+  'Kolkata',
+  'Ahmedabad',
+  'Jaipur',
+  'Kochi',
+  'Chandigarh',
+  'Indore',
+  'Coimbatore',
+  'Remote (India)',
+];
+
 export const EXPERIENCE_LABELS: Record<CareerPreferences['experienceLevel'], string> = {
   fresher: 'Fresher (0–1 yr)',
   junior: 'Junior (1–3 yrs)',
@@ -41,7 +58,7 @@ export const DEFAULT_PREFERENCES: CareerPreferences = {
   favoriteFields: [],
   experienceLevel: 'junior',
   workMode: 'any',
-  preferredLocation: 'India / Remote',
+  preferredLocation: 'Bengaluru',
   onboardingCompleted: false,
 };
 

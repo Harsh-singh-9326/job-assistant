@@ -45,7 +45,10 @@ class JSearchService:
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             for role in queries[:3]:
-                q = f"{role} in {location}" if location else role
+                loc = (location or "India").strip()
+                if "india" not in loc.lower():
+                    loc = f"{loc}, India"
+                q = f"{role} in {loc}"
                 try:
                     resp = await client.get(
                         self.JSEARCH_URL,
@@ -54,6 +57,7 @@ class JSearchService:
                             "query": q,
                             "page": "1",
                             "num_pages": "1",
+                            "country": "in",
                             "date_posted": date_posted,
                         },
                     )
@@ -108,13 +112,17 @@ class JSearchService:
         results: List[Dict[str, Any]] = []
         async with httpx.AsyncClient(timeout=30.0) as client:
             for role in queries[:3]:
-                q = f"{role} {location}".strip()
+                loc = (location or "India").strip()
+                if "india" not in loc.lower():
+                    loc = f"{loc}, India"
+                q = f"{role} {loc}".strip()
                 try:
                     resp = await client.get(
                         self.SERPAPI_URL,
                         params={
                             "engine": "google_jobs",
                             "q": q,
+                            "gl": "in",
                             "hl": "en",
                             "api_key": settings.SERPAPI_API_KEY.strip(),
                         },
