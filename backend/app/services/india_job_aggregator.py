@@ -78,27 +78,32 @@ def is_india_or_remote(location_str: str) -> bool:
 
     return False
 
-def is_matching_devops_junior(title: str, description: str) -> bool:
+def is_matching_devops_junior(
+    title: str,
+    description: str,
+    target_roles: Optional[List[str]] = None,
+) -> bool:
+    """
+    Field-agnostic role matcher.
+    If target_roles are provided, checks whether the job matches any token from the user's
+    selected career fields; otherwise accepts any active job posting across all fields.
+    """
+    if not target_roles:
+        return bool((title or "").strip())
+
     t_lower = (title or "").lower()
-    d_lower = (description or "")[:2000].lower()
+    d_lower = (description or "")[:1500].lower()
+    combined = f"{t_lower} {d_lower}"
 
-    # Reject senior roles
-    if any(s in t_lower for s in ["senior", "sr.", "sr ", "lead", "principal", "staff", "architect", "director", "manager"]):
-        return False
-
-    # Positive match in title
-    if any(k in t_lower for k in DEVOPS_POSITIVE_KEYWORDS):
+    tokens = {
+        tok.lower()
+        for role in target_roles
+        for tok in re.split(r"[\s/,&-]+", role or "")
+        if len(tok) > 2 and tok.lower() not in {"and", "the", "for", "engineer", "engineering"}
+    }
+    if not tokens:
         return True
-
-    # Positive match in description
-    if any(k in d_lower for k in ["devops engineer", "cloud engineer", "linux administrator", "junior cloud", "site reliability engineer"]):
-        return True
-
-    # Cloud + Linux combination
-    if ("linux" in t_lower or "cloud" in t_lower or "infrastructure" in t_lower) and any(w in d_lower for w in ["aws", "docker", "kubernetes", "kvm", "ci/cd"]):
-        return True
-
-    return False
+    return any(tok in combined for tok in tokens)
 
 def clean_html(text: str) -> str:
     if not text:

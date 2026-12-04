@@ -32,7 +32,7 @@ class RecruiterService:
             recruiters.append({
                 "job_id": job.id,
                 "company_name": job.company_name,
-                "full_name": f"Hiring Manager - Cloud & DevOps",
+                "full_name": "Hiring Manager",
                 "title": "Cloud Operations & Engineering Hiring Team",
                 "linkedin_url": f"https://www.linkedin.com/search/results/people/?keywords={job.company_name}+Cloud+DevOps+Hiring",
                 "email": f"careers@{job.normalized_company or 'company'}.com",

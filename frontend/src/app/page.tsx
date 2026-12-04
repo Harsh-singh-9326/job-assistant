@@ -88,10 +88,10 @@ const FEATURES = [
 const USE_CASES = [
   {
     index: '01',
-    audience: 'Cloud, DevOps & SRE Engineers',
+    audience: 'Engineers, Designers, Analysts & PMs',
     title: 'Stop wasting weekends on expired listings',
     summary:
-      'Set your target roles, experience band, and INR salary expectations once. JobOrbit continuously crawls ATS boards, scores every opening 0–100 against your real stack, and queues only verified, active roles for rapid swipe triage.',
+      'Pick up to 3 favorite career fields, your experience level, and preferred locations once. JobOrbit continuously crawls LinkedIn, Naukri, and ATS boards, scores every opening 0–100 against your real resume, and queues only verified, active roles for rapid swipe triage.',
     outcomes: [
       'Automatic Greenhouse, Lever & Ashby verification',
       'Instant 0–100 compatibility scoring & swipe triage',

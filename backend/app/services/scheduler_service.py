@@ -52,7 +52,7 @@ class AutonomousScheduler:
             for user in users:
                 disc_res = await job_discovery_engine.run_discovery_cycle(db, user_id=user.id)
                 new_count = disc_res.get("discovered_count", 0)
-                self.log_activity("Morning", "JOBS_DISCOVERED", f"Discovered {new_count} new opportunities matching cloud & DevOps profile.", "success")
+                self.log_activity("Morning", "JOBS_DISCOVERED", f"Discovered {new_count} new opportunities matching your profile.", "success")
                 
                 # Run matching
                 profile_query = select(UserProfile).where(UserProfile.user_id == user.id)

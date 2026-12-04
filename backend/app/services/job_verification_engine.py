@@ -32,15 +32,21 @@ FORBIDDEN_COMPANIES = {
 }
 
 ALLOWED_ROLE_KEYWORDS = [
-    "cloud", "devops", "site reliability", "sre", "platform", "linux",
-    "infrastructure", "aws", "azure", "kubernetes", "systems engineer",
-    "cloud support", "operations engineer"
+    "engineer", "developer", "programmer", "architect", "analyst", "scientist",
+    "designer", "manager", "specialist", "consultant", "coordinator", "associate",
+    "frontend", "backend", "full stack", "full-stack", "fullstack", "software",
+    "data", "ml", "ai", "mobile", "android", "ios", "qa", "test", "security",
+    "product", "ux", "ui", "marketing", "sales", "finance", "operations",
+    "support", "cloud", "devops", "sre", "platform", "linux", "infrastructure"
 ]
 
 CANDIDATE_SKILLS = {
-    "linux", "bash", "python", "aws", "docker", "kubernetes", "kvm",
-    "terraform", "ansible", "ci/cd", "git", "gitops", "argocd", "monitoring",
-    "prometheus", "grafana", "nginx", "dns", "networking"
+    "python", "javascript", "typescript", "react", "next.js", "node.js", "express",
+    "mongodb", "sql", "postgresql", "mysql", "redis", "java", "go", "c++",
+    "fastapi", "django", "rest", "api", "git", "docker", "kubernetes", "aws",
+    "azure", "gcp", "linux", "bash", "ci/cd", "figma", "excel", "tableau",
+    "power bi", "machine learning", "pandas", "tensorflow", "seo", "analytics",
+    "agile", "scrum", "html", "css", "tailwind", "flutter", "android", "ios"
 }
 
 

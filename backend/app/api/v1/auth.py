@@ -128,16 +128,13 @@ async def register(user_in: UserCreate, db: AsyncSession = Depends(get_db)):
     db.add(user)
     await db.flush()
     
-    # Initialize empty profile with onboarding_completed=False
+    # Initialize empty field-agnostic profile with onboarding_completed=False
     profile = UserProfile(
         user_id=user.id,
-        headline="Cloud & DevOps Engineer",
+        headline="",
         onboarding_completed=False,
         onboarding_step=1,
-        target_roles=[
-            "AWS Cloud Engineer", "Junior DevOps Engineer",
-            "Linux System Administrator", "Cloud Infrastructure Engineer"
-        ]
+        target_roles=[]
     )
     db.add(profile)
     await db.commit()

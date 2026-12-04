@@ -159,11 +159,11 @@ Return a valid JSON object matching these exact keys:
             elif isinstance(s, str):
                 skill_names.append(s)
                 
-        years_exp = about_me.get("total_years_experience") or 3.0
-        current_role = about_me.get("current_role") or "Cloud & DevOps Engineer"
+        years_exp = about_me.get("total_years_experience") or 1.0
+        current_role = about_me.get("current_role") or "Professional"
         
         prompt = f"""
-You are an elite Senior Technical Recruiter and Staff Cloud Architect. Perform a rigorous, multi-dimensional technical assessment of this candidate profile:
+You are a Senior Career Advisor and Technical Recruiter across all industries (software, data, product, design, finance, marketing, operations, and cloud). Perform a thorough assessment of this candidate profile:
 
 Candidate Name: {name}
 Current Role: {current_role}
@@ -172,88 +172,52 @@ Skills: {", ".join(skill_names)}
 Certifications: {certifications}
 About Me: {about_me.get('tell_about_yourself', '')}
 
-Evaluate:
-- Technical competence across Cloud (AWS/Azure/GCP), DevOps, Linux, and Automation
-- Transferable skills (e.g. Docker to K8s, Prometheus to Datadog)
-- Experience classification and seniority level
-- Suitable job categories and industry sectors
-- Gaps in current skillset for high-demand market roles
-- Realistic 30-60-90 day learning roadmap
-
 Return a valid JSON object with EXACTLY these 8 keys:
 {{
-  "profile_summary": "High-impact 2-3 paragraph professional synthesis",
-  "technical_skill_summary": "Thorough breakdown of core competencies across cloud, containerization, and automation",
-  "experience_classification": "e.g. Junior-to-Mid Level Cloud & DevOps Engineer (3-4 Years)",
-  "recommended_job_titles": [
-    "AWS Cloud Engineer",
-    "Junior DevOps Engineer",
-    "Cloud Support Engineer",
-    "Linux Administrator",
-    "Infrastructure Engineer",
-    "Platform Engineer"
-  ],
-  "recommended_industries": [
-    "Cloud Computing & SaaS",
-    "Financial Technology (FinTech)",
-    "Enterprise IT & Managed Services",
-    "E-Commerce & Digital Platforms"
-  ],
-  "career_opportunities": [
-    "High market demand for Terraform IaC migration specialists",
-    "Rapid growth in Kubernetes cluster management and container security",
-    "Expansion of Cloud Operations and SRE roles in distributed teams"
-  ],
-  "skill_gaps": [
-    "Advanced Kubernetes networking and service meshes (e.g. Istio)",
-    "Enterprise Infrastructure as Code testing and security scanning",
-    "Multi-cloud architectures (expanding AWS foundations into Azure/GCP)"
-  ],
+  "profile_summary": "High-impact 2-3 paragraph professional synthesis tailored strictly to the candidate's actual field",
+  "technical_skill_summary": "Breakdown of the candidate's verified skills and domain strengths",
+  "experience_classification": "e.g. Junior Full-Stack Developer (1-2 Years)",
+  "recommended_job_titles": ["3-6 job titles matching the candidate's actual background"],
+  "recommended_industries": ["3-4 suitable industry sectors"],
+  "career_opportunities": ["3 high-demand market opportunities aligned to their background"],
+  "skill_gaps": ["3 realistic skill gaps to close"],
   "suggested_learning_roadmap": [
-    {{"period": "First 30 Days", "focus": "AWS Solutions Architect Associate or CKA preparation; deepen Kubernetes declarative specs"}},
-    {{"period": "60 Days", "focus": "Implement GitOps with ArgoCD and automated canary deployments in CI/CD"}},
-    {{"period": "90 Days", "focus": "Master distributed observability with OpenTelemetry and Grafana dashboards"}}
+    {{"period": "First 30 Days", "focus": "Targeted milestone"}},
+    {{"period": "60 Days", "focus": "Portfolio or certification milestone"}},
+    {{"period": "90 Days", "focus": "Interview readiness milestone"}}
   ]
 }}
 """
         analysis = await llm_service.call_llm_json(prompt)
         
-        # Robust fallback with authentic market-aligned recommendations
+        # Field-agnostic fallback aligned to the candidate's actual skills & role
         if not analysis or "profile_summary" not in analysis:
+            top_skills = ", ".join(skill_names[:8]) if skill_names else "core domain skills"
             analysis = {
-                "profile_summary": f"{name} demonstrates a solid technical foundation in cloud infrastructure and DevOps automation. With {years_exp} years of hands-on experience in Linux systems, containerization, and cloud services, the profile aligns strongly with high-growth engineering teams.",
-                "technical_skill_summary": f"Proficient across core infrastructure tooling: {', '.join(skill_names[:8])}. Exhibits strong fundamentals in automated deployment, cloud configuration, and operational reliability.",
-                "experience_classification": f"Mid-Level Cloud & DevOps Engineer ({years_exp} Years Hand-on Experience)",
-                "recommended_job_titles": [
-                    "AWS Cloud Engineer",
-                    "Junior DevOps Engineer",
-                    "Cloud Support Engineer",
-                    "Linux Administrator",
-                    "Infrastructure Engineer",
-                    "Cloud Operations Engineer",
-                    "Site Reliability Engineer (Junior)",
-                    "Platform Engineer"
-                ],
+                "profile_summary": f"{name} brings {years_exp} years of experience as a {current_role} with strengths in {top_skills}.",
+                "technical_skill_summary": f"Verified competencies include: {top_skills}.",
+                "experience_classification": f"{current_role} ({years_exp} Years Experience)",
+                "recommended_job_titles": [current_role] if current_role != "Professional" else ["Software Engineer", "Product Analyst", "Operations Specialist"],
                 "recommended_industries": [
-                    "Cloud Infrastructure & SaaS",
-                    "Financial Technology (FinTech)",
-                    "Enterprise Software & IT Services",
-                    "E-Commerce & Digital Media"
+                    "Technology & SaaS",
+                    "FinTech & Financial Services",
+                    "E-Commerce & Digital Platforms",
+                    "Enterprise Services"
                 ],
                 "career_opportunities": [
-                    "High demand in AWS cloud migration and infrastructure modernization",
-                    "Accelerating adoption of Docker and Kubernetes container workflows",
-                    "SRE and observability opportunities in fast-scaling tech companies"
+                    f"Strong demand for professionals combining {top_skills}",
+                    "Remote and hybrid opportunities across high-growth startups",
+                    "Direct outreach to hiring managers and founders for faster interviews"
                 ],
                 "skill_gaps": [
-                    "Formal Kubernetes CKA certification",
-                    "Advanced IaC pipeline security scanning (tfsec, checkov)",
-                    "Observability with OpenTelemetry and distributed tracing"
+                    "Quantified impact metrics across recent projects and roles",
+                    "Portfolio case studies aligned to target roles",
+                    "Role-specific system/domain interview preparation"
                 ],
                 "suggested_learning_roadmap": [
-                    {"period": "First 30 Days", "focus": "Deepen Kubernetes deployment patterns and AWS IAM least-privilege policies"},
-                    {"period": "60 Days", "focus": "Automate GitOps workflows using GitHub Actions and ArgoCD"},
-                    {"period": "90 Days", "focus": "Build end-to-end distributed monitoring with Prometheus, Alertmanager, and Grafana"}
+                    {"period": "First 30 Days", "focus": "Refine portfolio projects and tailor resume keywords to top target roles"},
+                    {"period": "60 Days", "focus": "Practice role-specific technical and behavioral interviews"},
+                    {"period": "90 Days", "focus": "Expand direct outreach and follow-up cadence with hiring managers"}
                 ]
             }
             

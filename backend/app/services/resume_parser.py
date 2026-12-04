@@ -837,41 +837,59 @@ class ResumeParserService:
             cert_raw = cert_raw + "\n" + "\n".join(leaked_certs)
         certifications = self.parse_certifications_block(cert_raw)
 
-        # Derive headline from resume text
+        # Derive headline dynamically from resume text or most recent experience
         headline = ""
         lines = [l.strip() for l in raw_text.split("\n") if l.strip()]
         for l in lines[1:4]:
-            if "|" in l and not "@" in l and not "http" in l.lower():
+            if "|" in l and "@" not in l and "http" not in l.lower():
                 headline = l
                 break
         if not headline and experiences:
-            headline = f"{experiences[0]['title']} | Cloud & DevOps Specialist"
-        elif not headline:
-            headline = "Linux Administrator | Cloud & DevOps Engineer"
+            headline = experiences[0].get("title") or ""
 
         # Executive summary
         summary = sections.get("summary", "")
-        # Clean header lines out of summary
         summary_lines = [l for l in summary.split("\n") if not any(t in l.lower() for t in ["@", "linkedin", "github", "portfolio", "http", "+91"])]
         summary_clean = " ".join(summary_lines).strip()
         if len(summary_clean) > 500:
             summary_clean = summary_clean[:497] + "..."
 
-        target_roles = [
-            "Linux Administrator",
-            "DevOps Engineer",
-            "Cloud Infrastructure Engineer",
-            "Site Reliability Engineer (Junior)",
-            "AWS Cloud Support Engineer"
+        # Infer up to 3 suggested career fields dynamically from resume text & skills
+        text_low = raw_text.lower()
+        skill_low = {s["name"].lower() for s in skills}
+        inferred_roles: List[str] = []
+        field_signals = [
+            ("Full-Stack Engineering", ["mern", "full stack", "full-stack", "next.js", "node.js", "express", "mongodb"]),
+            ("Frontend Engineering", ["react", "angular", "vue", "tailwind", "frontend", "front-end", "css", "typescript"]),
+            ("Backend Engineering", ["backend", "back-end", "fastapi", "django", "spring boot", "rest api", "postgresql", "microservices"]),
+            ("Data Science & AI/ML", ["machine learning", "deep learning", "tensorflow", "pytorch", "data science", "nlp", "llm", "pandas"]),
+            ("Cloud & DevOps", ["devops", "kubernetes", "terraform", "ansible", "ci/cd", "aws", "site reliability"]),
+            ("Mobile Development", ["react native", "flutter", "android", "ios", "swift", "kotlin"]),
+            ("UI/UX Design", ["figma", "ui/ux", "wireframing", "prototyping", "product design"]),
+            ("Product Management", ["product manager", "product management", "roadmap", "stakeholder", "agile"]),
+            ("Cybersecurity", ["cybersecurity", "penetration testing", "soc", "siem", "infosec", "owasp"]),
+            ("Technical Support & IT", ["technical support", "ticketing", "sla", "helpdesk", "customer support", "it support"]),
+            ("QA & Test Automation", ["selenium", "cypress", "playwright", "qa engineer", "test automation"]),
+            ("Business & Finance", ["financial modeling", "accounting", "excel", "business analyst", "valuation"]),
+            ("Digital Marketing", ["seo", "sem", "google ads", "content marketing", "social media"]),
         ]
+        scored_fields = []
+        for field_name, kws in field_signals:
+            hits = sum(1 for k in kws if k in text_low or k in skill_low)
+            if hits >= 2:
+                scored_fields.append((hits, field_name))
+        scored_fields.sort(reverse=True)
+        inferred_roles = [f for _, f in scored_fields[:3]]
+        if not inferred_roles and experiences and experiences[0].get("title"):
+            inferred_roles = [experiences[0]["title"]]
 
         structured_data = {
-            "full_name": contact.get("name") or "Alex Sharma",
+            "full_name": contact.get("name") or "",
             "headline": headline,
             "summary": summary_clean,
             "email": contact.get("email"),
-            "phone": contact.get("phone") or "+91 9876543210",
-            "location": contact.get("location") or "Mumbai, India",
+            "phone": contact.get("phone") or "",
+            "location": contact.get("location") or "",
             "linkedin_url": contact.get("linkedin") or None,
             "github_url": contact.get("github") or None,
             "portfolio_url": contact.get("portfolio") or None,
@@ -880,8 +898,8 @@ class ResumeParserService:
             "educations": educations,
             "projects": projects,
             "certifications": certifications,
-            "target_roles": target_roles,
-            "transferable_domains": ["Cloud Infrastructure", "Systems Engineering", "DevOps & CI/CD", "Linux Operations"]
+            "target_roles": inferred_roles,
+            "transferable_domains": inferred_roles
         }
 
         return structured_data

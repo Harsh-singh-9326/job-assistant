@@ -88,7 +88,7 @@ class JobNormalizer:
 
     @classmethod
     def normalize_job_dict(cls, raw: Dict[str, Any], source: str) -> Dict[str, Any]:
-        title = raw.get("title") or raw.get("job_title") or "Cloud & DevOps Opportunity"
+        title = raw.get("title") or raw.get("job_title") or "Open Role"
         company = raw.get("company") or raw.get("company_name") or "Leading Tech Organization"
         location = raw.get("location") or raw.get("job_location") or "Remote"
         description = raw.get("description") or raw.get("job_description") or raw.get("text") or ""
