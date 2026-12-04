@@ -1,4 +1,5 @@
 from typing import List, Optional, Dict, Any
+import urllib.parse
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc
@@ -26,6 +27,7 @@ async def list_jobs(
     work_type: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     query = select(JobPosting).where(JobPosting.is_active == True)
@@ -76,7 +78,11 @@ async def list_jobs(
     }
 
 @router.get("/{job_id}", response_model=JobPostingResponse)
-async def get_job_detail(job_id: str, db: AsyncSession = Depends(get_db)):
+async def get_job_detail(
+    job_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
     query = select(JobPosting).where(JobPosting.id == job_id)
     result = await db.execute(query)
     job = result.scalars().first()

@@ -1,3 +1,5 @@
+import os
+import re
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from fastapi.responses import FileResponse
@@ -6,6 +8,8 @@ from sqlalchemy import select, desc
 from sqlalchemy.orm import selectinload
 from pydantic import BaseModel
 
+from app.config import settings
+from app.core.logging import logger
 from app.core.database import get_db
 from app.models.user import User
 from app.models.profile import UserProfile
@@ -26,6 +30,7 @@ async def list_recruiters(
     company: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     query = select(Recruiter).options(selectinload(Recruiter.job))
@@ -134,6 +139,7 @@ async def download_founder_resume(
 @router.post("/find-for-job/{job_id}", response_model=List[RecruiterResponse])
 async def find_recruiters_for_job(
     job_id: str,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     recruiters = await recruiter_service.discover_recruiters_for_job(db, job_id)

@@ -27,7 +27,8 @@ import {
   FileSpreadsheet,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { api, getToken, getUser, logout } from '@/lib/api';
+import { useUser, useClerk } from '@clerk/nextjs';
+import { api, logout } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 interface NavGroup {
@@ -43,7 +44,7 @@ const navGroups: NavGroup[] = [
   {
     label: 'Overview',
     items: [
-      { label: 'Command Center', href: '/', icon: LayoutDashboard },
+      { label: 'Command Center', href: '/dashboard', icon: LayoutDashboard },
       { label: 'Analytics', href: '/analytics', icon: BarChart3 },
     ],
   },
@@ -79,7 +80,7 @@ const navGroups: NavGroup[] = [
 ];
 
 const mobileBottomNavItems = [
-  { label: 'Home', href: '/', icon: LayoutDashboard },
+  { label: 'Home', href: '/dashboard', icon: LayoutDashboard },
   { label: 'Jobs', href: '/discovery', icon: Search },
   { label: 'Verify', href: '/verification', icon: FileCheck2 },
   { label: 'Apps', href: '/applications', icon: Send },
@@ -88,23 +89,17 @@ const mobileBottomNavItems = [
 
 export default function Navigation() {
   const pathname = usePathname();
+  const { user: clerkUser, isSignedIn } = useUser();
+  const { signOut } = useClerk();
   const [triggering, setTriggering] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [currentUser, setCurrentUser] = useState<any>(null);
 
-  const isAuthPage = pathname === '/login';
-
-  useEffect(() => {
-    setCurrentUser(getUser());
-    if (typeof window !== 'undefined' && getToken()) {
-      api
-        .getMe()
-        .then((u) => {
-          if (u) setCurrentUser(u);
-        })
-        .catch(() => null);
-    }
-  }, [pathname]);
+  const isPublicChromePage =
+    pathname === '/' ||
+    pathname.startsWith('/welcome') ||
+    pathname.startsWith('/login') ||
+    pathname.startsWith('/sign-in') ||
+    pathname.startsWith('/sign-up');
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -126,9 +121,24 @@ export default function Navigation() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileMenuOpen]);
 
-  if (isAuthPage) {
+  if (isPublicChromePage) {
     return null;
   }
+
+  const currentUser = isSignedIn && clerkUser
+    ? {
+        full_name: clerkUser.fullName || clerkUser.firstName || clerkUser.username || 'Account',
+        email: clerkUser.primaryEmailAddress?.emailAddress || '',
+      }
+    : null;
+
+  const handleSignOut = async () => {
+    try {
+      await signOut({ redirectUrl: '/' });
+    } catch {
+      logout();
+    }
+  };
 
   const handleTriggerCycle = async (cycle: 'morning' | 'afternoon' | 'evening') => {
     try {
@@ -243,7 +253,7 @@ export default function Navigation() {
           </div>
           <button
             type="button"
-            onClick={logout}
+            onClick={handleSignOut}
             title="Sign Out"
             aria-label="Sign out"
             className="shrink-0 rounded-md p-1.5 text-neutral-400 transition-colors hover:bg-white/10 hover:text-rose-400"
@@ -280,7 +290,7 @@ export default function Navigation() {
           >
             <Menu className="h-5 w-5" />
           </button>
-          <Link href="/" className="flex items-center gap-2">
+          <Link href="/dashboard" className="flex items-center gap-2">
             <div className="flex h-7 w-7 items-center justify-center rounded-md bg-brand-600 font-mono text-xs font-semibold text-white">
               AH
             </div>
@@ -294,7 +304,7 @@ export default function Navigation() {
           {currentUser ? (
             <button
               type="button"
-              onClick={logout}
+              onClick={handleSignOut}
               aria-label="Sign out"
               className="rounded-md p-1.5 text-neutral-400 transition-colors hover:bg-white/10 hover:text-rose-400"
             >

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from typing import Dict, Any, Optional
@@ -107,7 +108,8 @@ async def verify_smtp(
     test_to = payload.test_recipient or payload.username or current_user.email
     from_name = payload.from_name or current_user.full_name or "AgentHunt AI"
 
-    res = email_service.test_smtp_connection(
+    res = await asyncio.to_thread(
+        email_service.test_smtp_connection,
         smtp_host=payload.smtp_host,
         smtp_port=payload.smtp_port,
         username=payload.username,

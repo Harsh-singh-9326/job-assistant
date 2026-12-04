@@ -40,11 +40,6 @@ async def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
     if not token or token == "demo_token":
-        query = select(User).options(selectinload(User.profile)).where(User.is_active == True)
-        result = await db.execute(query)
-        user = result.scalars().first()
-        if user:
-            return user
         raise credentials_exception
 
     payload = decode_access_token(token)
@@ -163,54 +158,13 @@ async def oauth_authenticate(
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Authenticates or signs up users via OAuth (Google, GitHub).
-    Verifies user identity and creates an active session.
+    Disabled unverified direct-email OAuth endpoint.
+    Authentication must go through Clerk or /auth/login with verified credentials.
     """
-    email = (oauth_in.email or "").strip().lower()
-    name = (oauth_in.name or "").strip() or (email.split("@")[0].title() if email else "OAuth User")
-    
-    if not email:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="A valid email address is required for OAuth login."
-        )
-        
-    query = select(User).options(selectinload(User.profile)).where(User.email.ilike(email))
-    result = await db.execute(query)
-    user = result.scalars().first()
-    
-    if not user:
-        # First-time OAuth user: Register user and empty profile
-        user = User(
-            email=email,
-            full_name=name,
-            hashed_password=hash_password(f"oauth_{uuid.uuid4().hex}"),
-            role="user"
-        )
-        db.add(user)
-        await db.flush()
-        
-        profile = UserProfile(
-            user_id=user.id,
-            headline="",
-            onboarding_completed=False,
-            onboarding_step=1,
-            target_roles=[]
-        )
-        db.add(profile)
-        await db.commit()
-        await db.refresh(user)
-        user.profile = profile
-        
-    access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(
-        subject=user.id, expires_delta=access_token_expires
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Direct unverified OAuth login is disabled. Sign in with Clerk or email/password."
     )
-    return {
-        "access_token": access_token,
-        "token_type": "bearer",
-        "user": build_user_response(user)
-    }
 
 @router.get("/me", response_model=UserResponse)
 async def get_me(current_user: User = Depends(get_current_user)):

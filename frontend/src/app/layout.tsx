@@ -1,26 +1,26 @@
 import type { Metadata, Viewport } from 'next';
 import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import { ClerkProvider } from '@clerk/nextjs';
 import { Toaster } from 'sonner';
 import './globals.css';
 import Navigation from '@/components/Navigation';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
   variable: '--font-sans',
   display: 'swap',
 });
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin'],
-  weight: ['400', '500', '600'],
   variable: '--font-mono',
   display: 'swap',
 });
 
 export const metadata: Metadata = {
   title: 'AgentHunt — Autonomous Job Search & Application Workbench',
-  description: 'Autonomous AI-powered job discovery, verification, ATS resume tailoring, and direct outreach workbench.',
+  description:
+    'Save 13+ hours a week with autonomous multi-source job discovery, 5-check verification, zero-hallucination ATS resume tailoring, and direct founder outreach.',
 };
 
 export const viewport: Viewport = {
@@ -35,24 +35,49 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html
-      lang="en"
-      className={`h-full bg-canvas ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
+    <ClerkProvider
+      signInUrl="/login"
+      signUpUrl="/sign-up"
+      afterSignOutUrl="/"
+      appearance={{
+        variables: {
+          colorPrimary: '#1D4ED8',
+          colorBackground: '#FFFFFF',
+          colorText: '#141413',
+          colorTextSecondary: '#57534E',
+          colorInputBackground: '#FFFFFF',
+          colorInputText: '#141413',
+          borderRadius: '0.375rem',
+        },
+        elements: {
+          card: 'shadow-card border border-line rounded-lg',
+          formButtonPrimary:
+            'bg-brand-600 hover:bg-brand-700 text-sm font-medium shadow-card',
+          socialButtonsBlockButton:
+            'border border-line hover:bg-surface-subtle text-ink text-sm font-medium',
+          footerActionLink: 'text-brand-600 hover:text-brand-700 font-medium',
+        },
+      }}
     >
-      <body className="h-full flex flex-col md:flex-row overflow-hidden font-sans text-ink bg-canvas antialiased selection:bg-brand-600 selection:text-white">
-        <Navigation />
-        <main className="flex-1 flex flex-col min-w-0 overflow-y-auto pb-16 md:pb-0">
-          {children}
-        </main>
-        <Toaster
-          position="bottom-right"
-          richColors
-          closeButton
-          toastOptions={{
-            className: 'font-sans text-sm border border-line shadow-dialog',
-          }}
-        />
-      </body>
-    </html>
+      <html
+        lang="en"
+        className={`h-full bg-canvas ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
+      >
+        <body className="h-full flex flex-col md:flex-row overflow-hidden font-sans text-ink bg-canvas antialiased selection:bg-brand-600 selection:text-white">
+          <Navigation />
+          <main className="flex-1 flex flex-col min-w-0 overflow-y-auto pb-16 md:pb-0">
+            {children}
+          </main>
+          <Toaster
+            position="bottom-right"
+            richColors
+            closeButton
+            toastOptions={{
+              className: 'font-sans text-sm border border-line shadow-dialog',
+            }}
+          />
+        </body>
+      </html>
+    </ClerkProvider>
   );
 }

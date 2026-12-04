@@ -17,15 +17,22 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
     
-    # Database
+    # Database (portable relative SQLite default; override via DATABASE_URL in .env)
     DATABASE_URL: str = Field(
-        default="sqlite+aiosqlite:////home/ubuntu/autonomous-job-agent/backend/app.db",
+        default="sqlite+aiosqlite:///./app.db",
         env="DATABASE_URL"
     )
     SYNC_DATABASE_URL: str = Field(
-        default="sqlite:////home/ubuntu/autonomous-job-agent/backend/app.db",
+        default="sqlite:///./app.db",
         env="SYNC_DATABASE_URL"
     )
+
+    # CORS & Clerk Auth
+    ALLOWED_ORIGINS: str = Field(
+        default="http://localhost:3000,http://127.0.0.1:3000",
+        env="ALLOWED_ORIGINS"
+    )
+    CLERK_SECRET_KEY: Optional[str] = Field(default=None, env="CLERK_SECRET_KEY")
     
     # Storage Paths
     BASE_DIR: str = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -53,8 +60,8 @@ class Settings(BaseSettings):
     SMTP_USER: Optional[str] = Field(default=None, env="SMTP_USER")
     SMTP_PASSWORD: Optional[str] = Field(default=None, env="SMTP_PASSWORD")
     
-    # Telegram Bot
-    TELEGRAM_BOT_TOKEN: str = Field(default="9284502369:AAGH8CN_FkscrTl0z-8pmy00H19HRjNxbDQ", env="TELEGRAM_BOT_TOKEN")
+    # Telegram Bot (must be supplied via environment variable — never hardcoded)
+    TELEGRAM_BOT_TOKEN: str = Field(default="", env="TELEGRAM_BOT_TOKEN")
     
     # Autonomous Agent Settings
     AUTO_DISCOVERY_INTERVAL_HOURS: int = 6

@@ -1,679 +1,552 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import Link from 'next/link';
+import { SignedIn, SignedOut } from '@clerk/nextjs';
 import {
-  TrendingUp,
-  Users,
-  CheckCircle2,
+  ArrowRight,
+  ShieldCheck,
   Clock,
-  RotateCw,
+  FileText,
+  Rocket,
   Search,
-  ChevronRight,
-  ShieldAlert,
-  IndianRupee,
-  Edit3,
-  LayoutGrid,
+  Bot,
+  CheckCircle2,
+  Linkedin,
+  Mail,
+  SlidersHorizontal,
   Layers,
 } from 'lucide-react';
-import { toast } from 'sonner';
-import { api, getToken } from '@/lib/api';
-import JobCard from '@/components/JobCard';
-import TinderJobSwiper from '@/components/TinderJobSwiper';
-import ResumeConfirmationWizard from '@/components/ResumeConfirmationWizard';
-import {
-  JobDetailModal,
-  ApplicationModal,
-  RecruiterOutreachModal,
-  ResumeModal,
-} from '@/components/Modals';
-import {
-  PageContainer,
-  PageHeader,
-  Card,
-  CardHeader,
-  CardTitle,
-  CardContent,
-  Badge,
-  Button,
-  EmptyState,
-  Skeleton,
-  AnimatedNumber,
-  TransitionPanel,
-} from '@/components/ui';
+import { Badge, Button, Card, FadeIn } from '@/components/ui';
 
-export default function Dashboard() {
-  const [data, setData] = useState<any>(null);
-  const [userProfile, setUserProfile] = useState<any>(null);
-  const [showOnboarding, setShowOnboarding] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [discovering, setDiscovering] = useState(false);
-  const [activeModal, setActiveModal] = useState<string | null>(null);
-  const [selectedJob, setSelectedJob] = useState<any>(null);
-  const [selectedApp, setSelectedApp] = useState<any>(null);
-  const [selectedRecruiter, setSelectedRecruiter] = useState<any>(null);
-  const [selectedResume, setSelectedResume] = useState<any>(null);
-  const [viewMode, setViewMode] = useState<'tinder' | 'grid'>('grid');
-  const [tinderJobs, setTinderJobs] = useState<any[]>([]);
+const TIME_COMPARISON = [
+  {
+    task: 'Scanning LinkedIn, Indeed, Naukri & ATS boards',
+    manual: '4.5 hrs / wk',
+    automated: '0 min (24/7 schedule)',
+    saved: '4.5 hrs',
+  },
+  {
+    task: 'Checking dead links, ghost jobs & experience fit',
+    manual: '2.5 hrs / wk',
+    automated: 'Instant (5-check engine)',
+    saved: '2.5 hrs',
+  },
+  {
+    task: 'Tailoring ATS resumes & cover letters per JD',
+    manual: '4.0 hrs / wk',
+    automated: '15 min (review & export)',
+    saved: '3.75 hrs',
+  },
+  {
+    task: 'Finding founder/recruiter emails & cold pitching',
+    manual: '3.5 hrs / wk',
+    automated: '30 min (approve & send)',
+    saved: '3.0 hrs',
+  },
+];
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const [dashRes, profileRes, jobsRes] = await Promise.all([
-        api.getDashboardOverview(),
-        api.getProfile().catch(() => null),
-        api.getJobs({ page_size: 50 }).catch(() => null),
-      ]);
-      setData(dashRes);
-      setUserProfile(profileRes);
+const FEATURES = [
+  {
+    icon: ShieldCheck,
+    tag: 'Verification',
+    title: '5-Check Job Existence Engine',
+    desc: 'Validates live ATS boards (Greenhouse, Lever, Ashby), tests destination URLs, checks email DNS MX records, and filters out closed, expired, or promotional posts before you ever see them.',
+  },
+  {
+    icon: Search,
+    tag: 'Discovery',
+    title: 'Multi-Source & 1-Hour LinkedIn Stream',
+    desc: 'Runs automated AM / PM / EVE cycles across job portals and captures fresh LinkedIn recruiter hiring posts published in the last 60 minutes with SHA-256 deduplication.',
+  },
+  {
+    icon: FileText,
+    tag: 'ATS Studio',
+    title: 'Zero-Hallucination Resume Tailoring',
+    desc: 'Scores your base resume against each JD (85% threshold rule), sharpens verified bullets with role keywords, and exports clean single-column PDF & DOCX files without fabricating experience.',
+  },
+  {
+    icon: Rocket,
+    tag: 'Backdoor Mode',
+    title: 'Startup Founder Intelligence & SMTP',
+    desc: 'Identifies funded Seed and Series A/B founders and CTOs, drafts tailored pitches with clean-named 1-page PDFs, and dispatches directly from your verified SMTP inbox.',
+  },
+  {
+    icon: SlidersHorizontal,
+    tag: 'Governance',
+    title: 'Human-in-the-Loop Approval Gates',
+    desc: 'Prepares screening answers from your verified memory bank and pauses on salary commitments, visa questions, or legal declarations so nothing goes out without your sign-off.',
+  },
+  {
+    icon: Bot,
+    tag: 'Mobile',
+    title: 'Private Telegram Bot Companion',
+    desc: 'Forward any LinkedIn URL or hiring post to your linked Telegram bot from your phone to run an instant ATS check, tailor your CV, and receive inbox confirmation reports.',
+  },
+];
 
-      const best = (dashRes?.best_matching_jobs || []).map((m: any) => ({
-        ...m.job,
-        match_score: m.overall_score,
-        match_category: m.category,
-      }));
-      const general = (jobsRes?.items || []).filter(
-        (j: any) => !best.some((b: any) => b.id === j.id)
-      );
-      setTinderJobs([...best, ...general]);
+const USE_CASES = [
+  {
+    index: '01',
+    audience: 'Cloud, DevOps & SRE Engineers',
+    title: 'Stop wasting weekends on expired listings',
+    summary:
+      'Set your target roles, experience band, and INR salary expectations once. AgentHunt continuously crawls ATS boards, scores every opening 0–100 against your real stack, and queues only verified, active roles for rapid swipe triage.',
+    outcomes: [
+      'Automatic Greenhouse, Lever & Ashby verification',
+      'Instant 0–100 compatibility scoring & swipe triage',
+      '1-click tailored PDF & DOCX generation',
+    ],
+  },
+  {
+    index: '02',
+    audience: 'High-Intent Startup Applicants',
+    title: 'Bypass crowded portals with direct founder pitches',
+    summary:
+      'Instead of waiting in a 1,000-applicant queue, use Backdoor Mode to surface funded startups matching your infrastructure skills, preview a company-specific 1-page resume, and send a crisp cold email straight to the CTO or founder.',
+    outcomes: [
+      'Verified founder & CTO direct email discovery',
+      'Clean PDF attachment naming with zero hash artifacts',
+      'Authenticated Gmail/SMTP dispatch & follow-up reminders',
+    ],
+  },
+  {
+    index: '03',
+    audience: 'Busy Engineers Job-Hunting on the Move',
+    title: 'Apply from a single Telegram message',
+    summary:
+      'Spot a recruiter hiring post on your phone? Forward the link to your isolated Telegram assistant. It checks MX deliverability, evaluates ATS alignment, and delivers a confirmation summary to your inbox.',
+    outcomes: [
+      'Strict per-account multi-tenant Telegram isolation',
+      'Automatic 85% ATS threshold check per shared link',
+      'Full pipeline sync back to your web Command Center',
+    ],
+  },
+];
 
-      if (profileRes && !profileRes.onboarding_completed) {
-        setShowOnboarding(true);
-      }
-    } catch (e: any) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (typeof window !== 'undefined' && !getToken()) {
-      window.location.href = '/login';
-      return;
-    }
-    loadData();
-  }, []);
-
-  const handleDiscoverNow = async () => {
-    try {
-      setDiscovering(true);
-      await api.triggerDiscovery();
-      toast.success('Job discovery cycle started', {
-        description: 'Scanning configured job streams and ATS boards.',
-      });
-      loadData();
-    } catch (e: any) {
-      toast.error('Discovery failed', { description: e.message });
-    } finally {
-      setDiscovering(false);
-    }
-  };
-
-  const handleAction = async (action: string, job: any) => {
-    setSelectedJob(job);
-    if (action === 'view') {
-      setActiveModal('job_detail');
-    } else if (action === 'analyze') {
-      try {
-        const evalRes = await api.evaluateJob(job.id);
-        toast.success(`Match score: ${Math.round(evalRes.overall_score)}% (${evalRes.category})`, {
-          description: evalRes.match_rationale,
-        });
-        loadData();
-      } catch (e: any) {
-        toast.error('Evaluation failed', { description: e.message });
-      }
-    } else if (action === 'optimize' || action === 'cover_letter') {
-      try {
-        setSelectedResume(null);
-        setActiveModal('resume');
-        const resumeRes = await api.optimizeResume(job.id);
-        setSelectedResume(resumeRes);
-        loadData();
-      } catch (e: any) {
-        toast.error('Resume tailoring failed', { description: e.message });
-        setActiveModal(null);
-      }
-    } else if (action === 'prepare') {
-      try {
-        const appRes = await api.prepareApplication(job.id, 'assisted');
-        setSelectedApp(appRes);
-        setActiveModal('application');
-        loadData();
-      } catch (e: any) {
-        toast.error('Could not prepare application', { description: e.message });
-      }
-    } else if (action === 'find_recruiter' || action === 'contact') {
-      try {
-        const recs = await api.findRecruitersForJob(job.id);
-        if (recs && recs.length > 0) {
-          setSelectedRecruiter(recs[0]);
-          setActiveModal('outreach');
-        } else {
-          toast.info('No recruiters found for this posting yet.');
-        }
-      } catch (e: any) {
-        toast.error('Recruiter lookup failed', { description: e.message });
-      }
-    }
-  };
-
-  const m = data?.metrics || {};
-  const completionPct = data?.profile_completion_percentage ?? 100;
-
-  if (showOnboarding) {
-    return (
-      <ResumeConfirmationWizard
-        initialProfile={userProfile}
-        onComplete={() => {
-          setShowOnboarding(false);
-          loadData();
-        }}
-      />
-    );
-  }
-
+export default function LandingPage() {
   return (
-    <PageContainer>
-      {/* 1. Command Center Header */}
-      <PageHeader
-        eyebrow="Operations Overview"
-        title={data?.welcome_message || 'Recruitment Command Center'}
-        description="Autonomous multi-source discovery, 5-check verification, ATS resume tailoring, and direct outreach."
-        actions={
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={loadData}
-              disabled={loading}
-              aria-label="Refresh metrics"
-            >
-              <RotateCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowOnboarding(true)}
-            >
-              <Edit3 className="h-3.5 w-3.5" />
-              <span>Profile Setup</span>
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={handleDiscoverNow}
-              disabled={discovering}
-            >
-              <Search className="h-3.5 w-3.5" />
-              <span>{discovering ? 'Scanning…' : 'Run Discovery'}</span>
-            </Button>
-          </>
-        }
-      />
-
-      {/* 2. Compact Profile Readiness Strip */}
-      <Card>
-        <div className="grid grid-cols-1 divide-y divide-line sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
-          <div className="p-4">
-            <div className="flex items-center justify-between text-xs text-ink-muted">
-              <span>Profile Completion</span>
-              <span className="font-mono font-semibold text-emerald-700 tabular-nums">
-                {completionPct}%
+    <div className="min-h-screen bg-canvas text-ink">
+      {/* Top Navigation */}
+      <header className="sticky top-0 z-40 border-b border-line bg-canvas/90 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
+          <Link href="/" className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-sidebar font-mono text-xs font-semibold text-white">
+              AH
+            </div>
+            <div className="leading-tight">
+              <span className="block text-sm font-semibold tracking-tight text-ink">
+                AgentHunt
+              </span>
+              <span className="block font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                Career Operations
               </span>
             </div>
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
-              <div
-                className="h-full rounded-full bg-emerald-600 transition-all duration-300"
-                style={{ width: `${completionPct}%` }}
-              />
-            </div>
-          </div>
+          </Link>
 
-          <div className="flex items-center justify-between p-4">
-            <div className="min-w-0">
-              <div className="text-xs text-ink-muted">Active Resume</div>
-              <div className="mt-0.5 truncate text-sm font-medium text-ink">
-                {data?.resume_status || 'Primary Active'}
-              </div>
-            </div>
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-          </div>
+          <nav
+            aria-label="Primary"
+            className="hidden items-center gap-7 text-sm font-medium text-ink-secondary md:flex"
+          >
+            <a href="#time-saved" className="hover:text-ink transition-colors">
+              Time Saved
+            </a>
+            <a href="#features" className="hover:text-ink transition-colors">
+              Features
+            </a>
+            <a href="#use-cases" className="hover:text-ink transition-colors">
+              Use Cases
+            </a>
+          </nav>
 
-          <div className="flex items-center justify-between p-4">
-            <div className="min-w-0">
-              <div className="text-xs text-ink-muted">Profile Analysis</div>
-              <div className="mt-0.5 truncate text-sm font-medium text-ink">
-                {data?.ai_profile_analysis_status || 'Verified'}
-              </div>
-            </div>
-            <Badge variant="brand">Active</Badge>
-          </div>
-
-          <div className="flex items-center justify-between p-4">
-            <div className="min-w-0">
-              <div className="text-xs text-ink-muted">Region & Currency</div>
-              <div className="mt-0.5 flex items-center gap-1 text-sm font-medium text-ink">
-                <IndianRupee className="h-3.5 w-3.5 text-ink-muted" />
-                <span>INR (India Default)</span>
-              </div>
-            </div>
-            <Badge variant="neutral" className="font-mono">
-              ISO 4217
-            </Badge>
+          <div className="flex items-center gap-2.5">
+            <SignedOut>
+              <Link
+                href="/login"
+                className="inline-flex h-9 items-center rounded-md px-3.5 text-sm font-medium text-ink-secondary hover:bg-surface-subtle hover:text-ink transition-colors"
+              >
+                Sign In
+              </Link>
+              <Link
+                href="/sign-up"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md bg-brand-600 px-3.5 text-sm font-medium text-white shadow-card hover:bg-brand-700 transition-colors"
+              >
+                <span>Get Started</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </SignedOut>
+            <SignedIn>
+              <Link
+                href="/dashboard"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md bg-sidebar px-4 text-sm font-medium text-white shadow-card hover:bg-neutral-800 transition-colors"
+              >
+                <span>Open Workbench</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </SignedIn>
           </div>
         </div>
+      </header>
 
-        {data?.recommended_job_categories &&
-          data.recommended_job_categories.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-line bg-surface-subtle/50 px-4 py-2.5 text-xs">
-              <span className="mr-1 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
-                Target Roles:
-              </span>
-              {data.recommended_job_categories.map((cat: string, idx: number) => (
-                <Badge key={idx} variant="outline">
-                  {cat}
-                </Badge>
-              ))}
+      {/* Hero Section */}
+      <section className="border-b border-line">
+        <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 px-4 py-16 sm:px-6 sm:py-24 lg:grid-cols-12 lg:px-8">
+          <FadeIn className="space-y-6 lg:col-span-7">
+            <div className="inline-flex items-center gap-2 rounded-md border border-line bg-surface px-3 py-1 text-xs font-medium text-ink-secondary shadow-card">
+              <span className="h-2 w-2 rounded-full bg-emerald-600" />
+              <span>Autonomous Discovery · 5-Check Verification · Direct Outreach</span>
             </div>
-          )}
-      </Card>
 
-      {/* 3. Primary KPI Row + Secondary Metrics Strip */}
-      {loading && !data ? (
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-24 w-full" />
-          ))}
-        </div>
-      ) : (
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            {[
-              {
-                label: 'Discovered Jobs',
-                value: m.total_jobs_discovered ?? 0,
-                delta: `+${m.new_jobs_today ?? 0} today`,
-                accent: 'text-ink',
-              },
-              {
-                label: 'Strong / Excellent Matches',
-                value: m.excellent_matches ?? 0,
-                delta: `${m.jobs_matching_profile ?? 0} total matching`,
-                accent: 'text-brand-600',
-              },
-              {
-                label: 'Applications Submitted',
-                value: m.applications_submitted ?? 0,
-                delta: `${m.applications_prepared ?? 0} prepared`,
-                accent: 'text-emerald-700',
-              },
-              {
-                label: 'Interviews Scheduled',
-                value: m.interviews_scheduled ?? 0,
-                delta: `${m.responses_received ?? 0} responses`,
-                accent: 'text-amber-700',
-              },
-            ].map((stat, idx) => (
-              <Card key={idx} className="p-4">
-                <div className="text-xs font-medium text-ink-muted">
-                  {stat.label}
-                </div>
-                <div className={`mt-2 text-2xl font-semibold tracking-tight ${stat.accent}`}>
-                  <AnimatedNumber value={stat.value} />
-                </div>
-                <div className="mt-1 font-mono text-[11px] text-ink-muted">
-                  {stat.delta}
-                </div>
-              </Card>
-            ))}
-          </div>
+            <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-5xl sm:leading-[1.1]">
+              Reclaim 13+ hours a week from manual job hunting.
+            </h1>
 
-          <Card className="px-4 py-3">
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              {[
-                { label: 'Recruiters Found', value: m.recruiters_identified ?? 0 },
-                { label: 'Recruiters Contacted', value: m.recruiters_contacted ?? 0 },
-                { label: 'Pending Follow-ups', value: m.pending_follow_ups ?? 0 },
-                { label: 'Rejections Logged', value: m.rejections ?? 0 },
-              ].map((item, idx) => (
-                <div key={idx} className="flex items-baseline justify-between gap-2">
-                  <span className="text-xs text-ink-secondary">{item.label}</span>
-                  <span className="font-mono text-sm font-semibold text-ink tabular-nums">
-                    {item.value}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </Card>
-        </div>
-      )}
+            <p className="max-w-xl text-base leading-relaxed text-ink-secondary sm:text-lg">
+              AgentHunt turns a scattered, repetitive job search into a calm
+              operations workbench — discovering active roles, verifying real ATS
+              openings, tailoring honest resumes, and pitching founders directly
+              under your approval.
+            </p>
 
-      {/* 4. Pipeline Progression */}
-      {data?.pipeline && data.pipeline.length > 0 && (
-        <Card>
-          <CardHeader className="flex-row items-center justify-between py-3.5">
-            <div className="flex items-center gap-2">
-              <TrendingUp className="h-4 w-4 text-ink-muted" />
-              <CardTitle>Pipeline Stages</CardTitle>
-            </div>
-            <Link
-              href="/applications"
-              className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:underline"
-            >
-              <span>Manage Pipeline</span>
-              <ChevronRight className="h-3.5 w-3.5" />
-            </Link>
-          </CardHeader>
-          <CardContent className="p-4">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 lg:grid-cols-10">
-              {data.pipeline.map((p: any, idx: number) => (
-                <div
-                  key={idx}
-                  className={`flex flex-col justify-between rounded-md border px-2.5 py-2.5 text-center transition-colors ${
-                    p.count > 0
-                      ? 'border-brand-200 bg-brand-50/60 text-brand-900'
-                      : 'border-line bg-surface-subtle/50 text-ink-muted'
-                  }`}
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <SignedOut>
+                <Link
+                  href="/sign-up"
+                  className="inline-flex h-11 items-center gap-2 rounded-md bg-brand-600 px-5 text-sm font-medium text-white shadow-card hover:bg-brand-700 transition-colors"
                 >
-                  <span className="truncate text-[10px] font-medium uppercase tracking-wider">
-                    {p.stage.replace(/_/g, ' ')}
-                  </span>
-                  <span className="mt-1 font-mono text-base font-semibold tabular-nums">
-                    {p.count}
+                  <span>Create Free Account</span>
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+                <Link
+                  href="/login"
+                  className="inline-flex h-11 items-center gap-2 rounded-md border border-line bg-surface px-5 text-sm font-medium text-ink shadow-card hover:bg-surface-subtle transition-colors"
+                >
+                  <span>Sign In</span>
+                </Link>
+              </SignedOut>
+              <SignedIn>
+                <Link
+                  href="/dashboard"
+                  className="inline-flex h-11 items-center gap-2 rounded-md bg-brand-600 px-5 text-sm font-medium text-white shadow-card hover:bg-brand-700 transition-colors"
+                >
+                  <span>Go to Command Center</span>
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+              </SignedIn>
+            </div>
+
+            <div className="grid grid-cols-3 gap-4 border-t border-line pt-6 sm:max-w-lg">
+              <div>
+                <div className="font-mono text-2xl font-semibold text-ink tabular-nums">
+                  95%
+                </div>
+                <div className="text-xs text-ink-muted">Less manual busywork</div>
+              </div>
+              <div>
+                <div className="font-mono text-2xl font-semibold text-ink tabular-nums">
+                  5-Check
+                </div>
+                <div className="text-xs text-ink-muted">Ghost-job verification</div>
+              </div>
+              <div>
+                <div className="font-mono text-2xl font-semibold text-ink tabular-nums">
+                  0%
+                </div>
+                <div className="text-xs text-ink-muted">Resume fabrication</div>
+              </div>
+            </div>
+          </FadeIn>
+
+          {/* Editorial Workbench Preview Card */}
+          <FadeIn delay={0.08} className="lg:col-span-5">
+            <Card className="overflow-hidden border-line-strong shadow-card-hover">
+              <div className="flex items-center justify-between border-b border-line bg-sidebar px-4 py-3 text-xs text-neutral-300">
+                <div className="flex items-center gap-2">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                  <span className="font-mono font-medium text-white">
+                    Live Autonomous Cycle
                   </span>
                 </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* 5. Human-in-the-Loop Approval Queues */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader className="flex-row items-center justify-between py-3.5">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="h-4 w-4 text-amber-600" />
-              <CardTitle>Applications Awaiting Approval</CardTitle>
-            </div>
-            <Badge variant="warning" className="font-mono tabular-nums">
-              {data?.pending_application_approvals?.length || 0} Ready
-            </Badge>
-          </CardHeader>
-          <CardContent className="p-4">
-            {!data?.pending_application_approvals?.length ? (
-              <EmptyState
-                title="No pending applications"
-                description="Prepared applications requiring review will appear here."
-                className="py-8"
-              />
-            ) : (
-              <div className="divide-y divide-line rounded-md border border-line">
-                {data.pending_application_approvals.map((app: any) => (
-                  <div
-                    key={app.id}
-                    className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-ink">
-                        {app.job?.title}
-                      </div>
-                      <div className="text-xs text-ink-muted">
-                        {app.job?.company_name} · {app.mode} mode
-                      </div>
-                    </div>
-                    <Button
-                      variant="success"
-                      size="xs"
-                      onClick={() => {
-                        setSelectedApp(app);
-                        setActiveModal('application');
-                      }}
-                    >
-                      Review & Submit
-                    </Button>
-                  </div>
-                ))}
+                <span className="font-mono text-[11px] text-neutral-400">
+                  09:00 · 14:00 · 18:00
+                </span>
               </div>
-            )}
-          </CardContent>
-        </Card>
 
-        <Card>
-          <CardHeader className="flex-row items-center justify-between py-3.5">
-            <div className="flex items-center gap-2">
-              <Users className="h-4 w-4 text-brand-600" />
-              <CardTitle>Outreach Drafts Awaiting Approval</CardTitle>
-            </div>
-            <Badge variant="brand" className="font-mono tabular-nums">
-              {data?.pending_outreach_approvals?.length || 0} Drafts
-            </Badge>
-          </CardHeader>
-          <CardContent className="p-4">
-            {!data?.pending_outreach_approvals?.length ? (
-              <EmptyState
-                title="No outreach drafts queued"
-                description="Drafted recruiter and founder messages awaiting approval appear here."
-                className="py-8"
-              />
-            ) : (
-              <div className="divide-y divide-line rounded-md border border-line">
-                {data.pending_outreach_approvals.map((out: any) => (
-                  <div
-                    key={out.id}
-                    className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-ink">
-                        {out.recruiter?.full_name}
-                      </div>
-                      <div className="text-xs text-ink-muted">
-                        {out.recruiter?.company_name} · {out.channel}
-                      </div>
+              <div className="divide-y divide-line bg-surface p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold text-ink">
+                      Cloud &amp; DevOps Engineer
                     </div>
-                    <Button
-                      variant="primary"
-                      size="xs"
-                      onClick={() => {
-                        setSelectedRecruiter(out.recruiter);
-                        setActiveModal('outreach');
-                      }}
-                    >
-                      Review & Send
-                    </Button>
+                    <div className="mt-0.5 text-xs text-ink-muted">
+                      KubeScale Cloud · Bengaluru / Remote
+                    </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+                  <Badge variant="success" className="font-mono tabular-nums">
+                    94% Fit
+                  </Badge>
+                </div>
 
-      {/* 6. Job Match Stream (Grid / Rapid Triage) */}
-      <section className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-base font-semibold tracking-tight text-ink">
-              Top Matching Opportunities
+                <div className="pt-4 space-y-2 text-xs">
+                  <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+                    5-Check Verification
+                  </div>
+                  {[
+                    'Official ATS listing active (Greenhouse)',
+                    'Destination URL returned HTTP 200',
+                    'Founder email MX verified (kubescale.io)',
+                  ].map((line, i) => (
+                    <div
+                      key={i}
+                      className="flex items-center gap-2 text-ink-secondary"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                      <span>{line}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="pt-4 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-ink">
+                      ATS Resume Alignment
+                    </span>
+                    <span className="font-mono font-semibold text-brand-600 tabular-nums">
+                      92 / 100
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
+                    <div className="h-full w-[92%] rounded-full bg-brand-600" />
+                  </div>
+                  <div className="flex items-center justify-between pt-1 text-[11px] text-ink-muted">
+                    <span>Approval Gate: Ready for 1-click submit</span>
+                    <span className="font-mono text-emerald-700">Verified</span>
+                  </div>
+                </div>
+              </div>
+            </Card>
+          </FadeIn>
+        </div>
+      </section>
+
+      {/* How It Saves Time Section */}
+      <section id="time-saved" className="border-b border-line bg-surface">
+        <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+            <div className="max-w-2xl space-y-2">
+              <div className="font-mono text-[11px] font-medium uppercase tracking-wider text-brand-600">
+                Time Saved
+              </div>
+              <h2 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
+                14.5 hours of repetitive work compressed into 45 minutes.
+              </h2>
+              <p className="text-sm text-ink-secondary">
+                You spend your energy interviewing and making final decisions —
+                not refreshing job boards, rewriting bullet points, or guessing
+                whether a link is expired.
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-right">
+              <div className="font-mono text-xs uppercase tracking-wider text-emerald-800">
+                Weekly Time Saved
+              </div>
+              <div className="font-mono text-2xl font-semibold text-emerald-900 tabular-nums">
+                13.75 hrs / week
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-8 overflow-x-auto rounded-lg border border-line bg-surface shadow-card">
+            <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-line bg-surface-subtle/70 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+                  <th className="px-5 py-3.5 font-medium">Job Search Workflow</th>
+                  <th className="px-5 py-3.5 font-medium">Manual Process</th>
+                  <th className="px-5 py-3.5 font-medium">With AgentHunt</th>
+                  <th className="px-5 py-3.5 text-right font-medium">Saved</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line text-xs sm:text-sm">
+                {TIME_COMPARISON.map((row, idx) => (
+                  <tr key={idx} className="hover:bg-surface-subtle/40 transition-colors">
+                    <td className="px-5 py-4 font-medium text-ink">{row.task}</td>
+                    <td className="px-5 py-4 font-mono text-ink-muted tabular-nums">
+                      {row.manual}
+                    </td>
+                    <td className="px-5 py-4 font-medium text-brand-700">
+                      {row.automated}
+                    </td>
+                    <td className="px-5 py-4 text-right font-mono font-semibold text-emerald-700 tabular-nums">
+                      +{row.saved}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      {/* Core Features Section */}
+      <section id="features" className="border-b border-line">
+        <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
+          <div className="max-w-2xl space-y-2">
+            <div className="font-mono text-[11px] font-medium uppercase tracking-wider text-brand-600">
+              Platform Capabilities
+            </div>
+            <h2 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
+              Built like an engineering workbench, not a generic job board.
             </h2>
-            <p className="text-xs text-ink-muted">
-              Curated from Greenhouse, Lever, Ashby, and verified India tech streams.
+            <p className="text-sm text-ink-secondary">
+              Every module is designed to eliminate noise, protect your reputation
+              from hallucinated claims, and keep you in control of every submission.
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="inline-flex rounded-md border border-line bg-surface-subtle p-0.5">
-              <button
-                type="button"
-                onClick={() => setViewMode('grid')}
-                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                  viewMode === 'grid'
-                    ? 'bg-surface text-ink shadow-card'
-                    : 'text-ink-secondary hover:text-ink'
-                }`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span>Grid</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('tinder')}
-                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                  viewMode === 'tinder'
-                    ? 'bg-surface text-ink shadow-card'
-                    : 'text-ink-secondary hover:text-ink'
-                }`}
-              >
-                <Layers className="h-3.5 w-3.5" />
-                <span>Swipe Triage</span>
-              </button>
-            </div>
+          <div className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+            {FEATURES.map((feat, idx) => {
+              const Icon = feat.icon;
+              return (
+                <Card
+                  key={idx}
+                  className="flex flex-col justify-between p-6 transition-all hover:border-line-strong hover:shadow-card-hover"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-md border border-line bg-surface-subtle text-ink">
+                        <Icon className="h-4 w-4 text-brand-600" />
+                      </div>
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        {feat.tag}
+                      </Badge>
+                    </div>
+                    <h3 className="text-base font-semibold tracking-tight text-ink">
+                      {feat.title}
+                    </h3>
+                    <p className="text-xs leading-relaxed text-ink-secondary">
+                      {feat.desc}
+                    </p>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        </div>
+      </section>
 
-            <Link
-              href="/recommended"
-              className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:underline"
-            >
-              <span>All Matches</span>
-              <ChevronRight className="h-3.5 w-3.5" />
+      {/* Real-World Use Cases Section */}
+      <section id="use-cases" className="border-b border-line bg-surface">
+        <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
+          <div className="max-w-2xl space-y-2">
+            <div className="font-mono text-[11px] font-medium uppercase tracking-wider text-brand-600">
+              Use Cases
+            </div>
+            <h2 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
+              How candidates run their search end-to-end.
+            </h2>
+          </div>
+
+          <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-3">
+            {USE_CASES.map((uc) => (
+              <Card key={uc.index} className="flex flex-col justify-between p-6">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between border-b border-line pb-3">
+                    <span className="font-mono text-xs font-semibold text-brand-600">
+                      CASE {uc.index}
+                    </span>
+                    <span className="text-xs font-medium text-ink-muted">
+                      {uc.audience}
+                    </span>
+                  </div>
+                  <h3 className="text-base font-semibold tracking-tight text-ink">
+                    {uc.title}
+                  </h3>
+                  <p className="text-xs leading-relaxed text-ink-secondary">
+                    {uc.summary}
+                  </p>
+                </div>
+
+                <ul className="mt-5 space-y-2 border-t border-line pt-4 text-xs text-ink-secondary">
+                  {uc.outcomes.map((out, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                      <span>{out}</span>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Closing CTA */}
+      <section className="bg-sidebar text-white">
+        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-6 px-4 py-16 sm:px-6 md:flex-row md:items-center lg:px-8">
+          <div className="max-w-xl space-y-2">
+            <div className="font-mono text-[11px] uppercase tracking-wider text-neutral-400">
+              Ready to launch
+            </div>
+            <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+              Start your autonomous job search in under two minutes.
+            </h2>
+            <p className="text-sm text-neutral-400">
+              Sign up with Clerk, upload your base resume once, and let AgentHunt
+              discover, verify, and prepare high-fit opportunities around the clock.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <SignedOut>
+              <Link
+                href="/sign-up"
+                className="inline-flex h-11 items-center gap-2 rounded-md bg-brand-600 px-5 text-sm font-medium text-white hover:bg-brand-500 transition-colors"
+              >
+                <span>Get Started Free</span>
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+              <Link
+                href="/login"
+                className="inline-flex h-11 items-center rounded-md border border-sidebar-border bg-sidebar-surface px-5 text-sm font-medium text-neutral-200 hover:bg-neutral-800 transition-colors"
+              >
+                Sign In
+              </Link>
+            </SignedOut>
+            <SignedIn>
+              <Link
+                href="/dashboard"
+                className="inline-flex h-11 items-center gap-2 rounded-md bg-brand-600 px-5 text-sm font-medium text-white hover:bg-brand-500 transition-colors"
+              >
+                <span>Open Command Center</span>
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </SignedIn>
+          </div>
+        </div>
+      </section>
+
+      {/* Footer */}
+      <footer className="border-t border-line bg-canvas">
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 py-6 text-xs text-ink-muted sm:flex-row sm:px-6 lg:px-8">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-ink">AgentHunt</span>
+            <span>·</span>
+            <span>Autonomous Job Search &amp; Direct Outreach Workbench</span>
+          </div>
+          <div className="flex items-center gap-4">
+            <Link href="/login" className="hover:text-ink transition-colors">
+              Sign In
+            </Link>
+            <Link href="/sign-up" className="hover:text-ink transition-colors">
+              Sign Up
+            </Link>
+            <Link href="/dashboard" className="hover:text-ink transition-colors">
+              Workbench
             </Link>
           </div>
         </div>
-
-        <TransitionPanel activeKey={viewMode}>
-          {viewMode === 'tinder' ? (
-            <div className="py-2">
-              <TinderJobSwiper
-                jobs={
-                  tinderJobs.length > 0
-                    ? tinderJobs
-                    : (data?.best_matching_jobs || []).map((mItem: any) => ({
-                        ...mItem.job,
-                        match_score: mItem.overall_score,
-                        match_category: mItem.category,
-                      }))
-                }
-                onApply={(j) => handleAction('prepare', j)}
-                onSuperLike={(j) => handleAction('prepare', j)}
-                onReject={() => {}}
-                onViewDetails={(j) => handleAction('view', j)}
-              />
-            </div>
-          ) : !data?.best_matching_jobs?.length ? (
-            <EmptyState
-              title="No matched jobs yet"
-              description="Run discovery to pull fresh listings and score them against your profile."
-              action={
-                <Button variant="primary" size="sm" onClick={handleDiscoverNow}>
-                  <Search className="h-3.5 w-3.5" />
-                  <span>Run Discovery</span>
-                </Button>
-              }
-            />
-          ) : (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {data.best_matching_jobs.map((mItem: any) => (
-                <JobCard
-                  key={mItem.id}
-                  job={mItem.job}
-                  matchScore={mItem.overall_score}
-                  matchCategory={mItem.category}
-                  onViewJob={(j) => handleAction('view', j)}
-                  onAnalyzeJob={(j) => handleAction('analyze', j)}
-                  onOptimizeResume={(j) => handleAction('optimize', j)}
-                  onGenerateCoverLetter={(j) => handleAction('cover_letter', j)}
-                  onPrepareApplication={(j) => handleAction('prepare', j)}
-                  onFindRecruiter={(j) => handleAction('find_recruiter', j)}
-                  onContactRecruiter={(j) => handleAction('contact', j)}
-                />
-              ))}
-            </div>
-          )}
-        </TransitionPanel>
-      </section>
-
-      {/* 7. Daily Autonomous Activity Log */}
-      {data?.daily_activity && data.daily_activity.length > 0 && (
-        <Card>
-          <CardHeader className="flex-row items-center justify-between py-3.5">
-            <div className="flex items-center gap-2">
-              <Clock className="h-4 w-4 text-ink-muted" />
-              <CardTitle>Autonomous Activity Log</CardTitle>
-            </div>
-            <span className="font-mono text-[11px] text-ink-muted">24/7 Schedule</span>
-          </CardHeader>
-          <CardContent className="p-0">
-            <div className="divide-y divide-line">
-              {data.daily_activity.map((act: any, idx: number) => (
-                <div
-                  key={idx}
-                  className="flex flex-col gap-1.5 px-5 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="font-mono text-ink-muted tabular-nums">
-                      {act.time}
-                    </span>
-                    <Badge
-                      variant={
-                        act.phase === 'Morning'
-                          ? 'warning'
-                          : act.phase === 'Afternoon'
-                          ? 'brand'
-                          : 'neutral'
-                      }
-                    >
-                      {act.phase}
-                    </Badge>
-                    <span className="font-medium text-ink">{act.action}</span>
-                    {act.details && (
-                      <span className="hidden text-ink-secondary sm:inline">
-                        — {act.details}
-                      </span>
-                    )}
-                  </div>
-                  <span className="font-mono text-[11px] text-emerald-700">
-                    Completed
-                  </span>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Interactive Modals */}
-      {activeModal === 'job_detail' && (
-        <JobDetailModal
-          job={selectedJob}
-          onClose={() => setActiveModal(null)}
-          onPrepareApply={(j) => handleAction('prepare', j)}
-        />
-      )}
-
-      {activeModal === 'application' && (
-        <ApplicationModal
-          app={selectedApp}
-          onClose={() => setActiveModal(null)}
-          onRefresh={loadData}
-        />
-      )}
-
-      {activeModal === 'outreach' && (
-        <RecruiterOutreachModal
-          recruiter={selectedRecruiter}
-          onClose={() => setActiveModal(null)}
-          onRefresh={loadData}
-        />
-      )}
-
-      {activeModal === 'resume' && (
-        <ResumeModal
-          resume={selectedResume}
-          onClose={() => setActiveModal(null)}
-        />
-      )}
-    </PageContainer>
+      </footer>
+    </div>
   );
 }
