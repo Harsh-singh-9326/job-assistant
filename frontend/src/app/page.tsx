@@ -91,7 +91,7 @@ const USE_CASES = [
     audience: 'Cloud, DevOps & SRE Engineers',
     title: 'Stop wasting weekends on expired listings',
     summary:
-      'Set your target roles, experience band, and INR salary expectations once. AgentHunt continuously crawls ATS boards, scores every opening 0–100 against your real stack, and queues only verified, active roles for rapid swipe triage.',
+      'Set your target roles, experience band, and INR salary expectations once. JobOrbit continuously crawls ATS boards, scores every opening 0–100 against your real stack, and queues only verified, active roles for rapid swipe triage.',
     outcomes: [
       'Automatic Greenhouse, Lever & Ashby verification',
       'Instant 0–100 compatibility scoring & swipe triage',
@@ -131,12 +131,14 @@ export default function LandingPage() {
       <header className="sticky top-0 z-40 border-b border-line bg-canvas/90 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
           <Link href="/" className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-sidebar font-mono text-xs font-semibold text-white">
-              AH
-            </div>
+            <img
+              src="/joborbit-logo.png"
+              alt="JobOrbit"
+              className="h-7 w-auto"
+            />
             <div className="leading-tight">
               <span className="block text-sm font-semibold tracking-tight text-ink">
-                AgentHunt
+                JobOrbit
               </span>
               <span className="block font-mono text-[10px] uppercase tracking-wider text-ink-muted">
                 Career Operations
@@ -202,7 +204,7 @@ export default function LandingPage() {
             </h1>
 
             <p className="max-w-xl text-base leading-relaxed text-ink-secondary sm:text-lg">
-              AgentHunt turns a scattered, repetitive job search into a calm
+              JobOrbit turns a scattered, repetitive job search into a calm
               operations workbench — discovering active roles, verifying real ATS
               openings, tailoring honest resumes, and pitching founders directly
               under your approval.
@@ -363,7 +365,7 @@ export default function LandingPage() {
                 <tr className="border-b border-line bg-surface-subtle/70 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
                   <th className="px-5 py-3.5 font-medium">Job Search Workflow</th>
                   <th className="px-5 py-3.5 font-medium">Manual Process</th>
-                  <th className="px-5 py-3.5 font-medium">With AgentHunt</th>
+                  <th className="px-5 py-3.5 font-medium">With JobOrbit</th>
                   <th className="px-5 py-3.5 text-right font-medium">Saved</th>
                 </tr>
               </thead>
@@ -492,7 +494,7 @@ export default function LandingPage() {
               Start your autonomous job search in under two minutes.
             </h2>
             <p className="text-sm text-neutral-400">
-              Sign up with Clerk, upload your base resume once, and let AgentHunt
+              Sign up with Clerk, upload your base resume once, and let JobOrbit
               discover, verify, and prepare high-fit opportunities around the clock.
             </p>
           </div>
@@ -530,7 +532,7 @@ export default function LandingPage() {
       <footer className="border-t border-line bg-canvas">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 py-6 text-xs text-ink-muted sm:flex-row sm:px-6 lg:px-8">
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-ink">AgentHunt</span>
+            <span className="font-semibold text-ink">JobOrbit</span>
             <span>·</span>
             <span>Autonomous Job Search &amp; Direct Outreach Workbench</span>
           </div>

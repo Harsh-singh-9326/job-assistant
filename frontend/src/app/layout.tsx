@@ -18,9 +18,13 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'AgentHunt — Autonomous Job Search & Application Workbench',
+  title: 'JobOrbit — Autonomous Job Search & Application Workbench',
   description:
-    'Save 13+ hours a week with autonomous multi-source job discovery, 5-check verification, zero-hallucination ATS resume tailoring, and direct founder outreach.',
+    'Save 13+ hours a week with JobOrbit: autonomous multi-source job discovery, 5-check verification, zero-hallucination ATS resume tailoring, and direct founder outreach.',
+  icons: {
+    icon: '/joborbit-logo.png',
+    apple: '/joborbit-logo.png',
+  },
 };
 
 export const viewport: Viewport = {

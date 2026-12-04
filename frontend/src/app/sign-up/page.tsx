@@ -15,7 +15,7 @@ export default function SignUpPage() {
           className="inline-flex items-center gap-2 text-xs font-medium text-ink-secondary hover:text-ink transition-colors"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Back to AgentHunt</span>
+          <span>Back to JobOrbit</span>
         </Link>
 
         <div className="text-xs text-ink-muted">
@@ -31,11 +31,13 @@ export default function SignUpPage() {
         {/* Left Context Column */}
         <div className="hidden space-y-6 lg:col-span-5 lg:block">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-md bg-sidebar font-mono text-xs font-semibold text-white">
-              AH
-            </div>
+            <img
+              src="/joborbit-logo.png"
+              alt="JobOrbit"
+              className="h-8 w-auto"
+            />
             <div>
-              <div className="text-sm font-semibold text-ink">AgentHunt</div>
+              <div className="text-sm font-semibold text-ink">JobOrbit</div>
               <div className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
                 Career Operations Workbench
               </div>

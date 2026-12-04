@@ -214,7 +214,7 @@ export default function SMTPPage() {
             <span>Email & SMTP Outreach Setup</span>
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Configure and verify your email account so AgentHunt AI can dispatch cold applications and recruiter outreach directly from your address.
+            Configure and verify your email account so JobOrbit can dispatch cold applications and recruiter outreach directly from your address.
           </p>
         </div>
 
@@ -283,7 +283,7 @@ export default function SMTPPage() {
             >
               App Passwords <ExternalLink className="w-2.5 h-2.5" />
             </a>{' '}
-            and type &ldquo;AgentHunt&rdquo;.
+            and type &ldquo;JobOrbit&rdquo;.
           </div>
 
           <div className="p-3 bg-white/10 rounded-xl backdrop-blur-sm border border-white/10">

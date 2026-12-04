@@ -291,11 +291,13 @@ export default function Navigation() {
             <Menu className="h-5 w-5" />
           </button>
           <Link href="/dashboard" className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-brand-600 font-mono text-xs font-semibold text-white">
-              AH
-            </div>
+            <img
+              src="/joborbit-logo.png"
+              alt="JobOrbit"
+              className="h-6 w-auto brightness-0 invert"
+            />
             <span className="text-sm font-semibold tracking-tight text-white">
-              AgentHunt
+              JobOrbit
             </span>
           </Link>
         </div>
@@ -324,12 +326,14 @@ export default function Navigation() {
       {/* Desktop Sidebar */}
       <aside className="hidden h-full w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-neutral-300 select-none md:flex">
         <div className="flex h-14 items-center gap-2.5 border-b border-sidebar-border px-4">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-brand-600 font-mono text-xs font-semibold text-white">
-            AH
-          </div>
+          <img
+            src="/joborbit-logo.png"
+            alt="JobOrbit"
+            className="h-6 w-auto shrink-0 brightness-0 invert"
+          />
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold tracking-tight text-white leading-tight">
-              AgentHunt
+              JobOrbit
             </div>
             <div className="truncate text-[11px] text-sidebar-muted leading-tight">
               Career Operations
@@ -354,10 +358,12 @@ export default function Navigation() {
           <div className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-sidebar-border bg-sidebar text-neutral-200 shadow-dialog">
             <div className="flex h-14 items-center justify-between border-b border-sidebar-border px-4">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-7 w-7 items-center justify-center rounded-md bg-brand-600 font-mono text-xs font-semibold text-white">
-                  AH
-                </div>
-                <span className="text-sm font-semibold text-white">AgentHunt</span>
+                <img
+                  src="/joborbit-logo.png"
+                  alt="JobOrbit"
+                  className="h-6 w-auto brightness-0 invert"
+                />
+                <span className="text-sm font-semibold text-white">JobOrbit</span>
               </div>
               <button
                 type="button"
