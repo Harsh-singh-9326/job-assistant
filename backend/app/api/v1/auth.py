@@ -1,3 +1,5 @@
+import jwt
+import httpx
 from datetime import timedelta
 from typing import Annotated, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -43,20 +45,73 @@ async def get_current_user(
         raise credentials_exception
 
     payload = decode_access_token(token)
-    if payload is None:
-        raise credentials_exception
-    user_id: str = payload.get("sub")
-    if user_id is None:
-        raise credentials_exception
-        
-    query = select(User).options(selectinload(User.profile)).where(User.id == user_id)
-    result = await db.execute(query)
-    user = result.scalars().first()
-    if user is None:
-        raise credentials_exception
-    if not user.is_active:
-        raise HTTPException(status_code=400, detail="Inactive user account")
-    return user
+    if payload is not None:
+        user_id: str = payload.get("sub")
+        if user_id is None:
+            raise credentials_exception
+        query = select(User).options(selectinload(User.profile)).where(User.id == user_id)
+        result = await db.execute(query)
+        user = result.scalars().first()
+        if user is None:
+            raise credentials_exception
+        if not user.is_active:
+            raise HTTPException(status_code=400, detail="Inactive user account")
+        return user
+
+    # Clerk JWT verification bridge (when signed in via Clerk on frontend)
+    if settings.CLERK_SECRET_KEY:
+        try:
+            unverified = jwt.decode(token, options={"verify_signature": False})
+            clerk_user_id = unverified.get("sub")
+            if clerk_user_id and str(clerk_user_id).startswith("user_"):
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    resp = await client.get(
+                        f"https://api.clerk.com/v1/users/{clerk_user_id}",
+                        headers={"Authorization": f"Bearer {settings.CLERK_SECRET_KEY}"},
+                    )
+                if resp.status_code == 200:
+                    c_user = resp.json()
+                    emails = c_user.get("email_addresses") or []
+                    email_addr = (
+                        emails[0].get("email_address")
+                        if emails
+                        else f"{clerk_user_id}@clerk.local"
+                    )
+                    first = c_user.get("first_name") or ""
+                    last = c_user.get("last_name") or ""
+                    full_name = f"{first} {last}".strip() or c_user.get("username") or email_addr.split("@")[0]
+
+                    res = await db.execute(
+                        select(User)
+                        .options(selectinload(User.profile))
+                        .where(User.email.ilike(email_addr))
+                    )
+                    user = res.scalars().first()
+                    if not user:
+                        user = User(
+                            email=email_addr,
+                            full_name=full_name,
+                            hashed_password=hash_password(f"clerk_{uuid.uuid4().hex}"),
+                            role="user",
+                        )
+                        db.add(user)
+                        await db.flush()
+                        profile = UserProfile(
+                            user_id=user.id,
+                            headline="",
+                            onboarding_completed=False,
+                            onboarding_step=1,
+                            target_roles=[],
+                        )
+                        db.add(profile)
+                        await db.commit()
+                        await db.refresh(user)
+                        user.profile = profile
+                    return user
+        except Exception:
+            pass
+
+    raise credentials_exception
 
 @router.post("/register", response_model=UserResponse)
 async def register(user_in: UserCreate, db: AsyncSession = Depends(get_db)):

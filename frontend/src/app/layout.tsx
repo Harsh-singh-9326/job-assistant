@@ -4,6 +4,7 @@ import { ClerkProvider } from '@clerk/nextjs';
 import { Toaster } from 'sonner';
 import './globals.css';
 import Navigation from '@/components/Navigation';
+import ClerkBackendSync from '@/components/ClerkBackendSync';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ['latin'],
@@ -41,9 +42,13 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       className={`h-full bg-canvas ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="h-full flex flex-col md:flex-row overflow-hidden font-sans text-ink bg-canvas antialiased selection:bg-brand-600 selection:text-white">
+      <body
+        suppressHydrationWarning
+        className="h-full flex flex-col md:flex-row overflow-hidden font-sans text-ink bg-canvas antialiased selection:bg-brand-600 selection:text-white"
+      >
         <ClerkProvider
           signInUrl="/login"
           signUpUrl="/sign-up"
@@ -68,6 +73,7 @@ export default function RootLayout({
             },
           }}
         >
+          <ClerkBackendSync />
           <Navigation />
           <main className="flex-1 flex flex-col min-w-0 overflow-y-auto pb-16 md:pb-0">
             {children}
