@@ -54,7 +54,7 @@ export default function ResumePage() {
 
   // Add inputs
   const [newSkillName, setNewSkillName] = useState('');
-  const [newSkillCat, setNewSkillCat] = useState('Cloud Computing');
+  const [newSkillCat, setNewSkillCat] = useState('Programming & Languages');
   const [newRoleInput, setNewRoleInput] = useState('');
   const [activeSkillCategory, setActiveSkillCategory] = useState<string>('All');
 
@@ -184,7 +184,7 @@ export default function ResumePage() {
   // --- Experience Handlers (Individual Textboxes) ---
   const handleAddExperience = () => {
     const newExp = {
-      title: 'Linux Administrator',
+      title: 'Role Title',
       company: 'Company Name',
       location: 'Mumbai, India',
       start_date: 'Oct 2025',
@@ -318,13 +318,15 @@ export default function ResumePage() {
 
   const skillCategories = [
     'All',
-    'Cloud Computing',
-    'DevOps',
-    'Linux & Infrastructure',
-    'Networking',
-    'Monitoring',
-    'Programming',
+    'Programming & Languages',
+    'Frontend & UI',
+    'Backend & APIs',
+    'Data & AI/ML',
     'Databases & Storage',
+    'Cloud & DevOps',
+    'Design & Product',
+    'Business & Marketing',
+    'Tools & Platforms',
     'General'
   ];
 
@@ -425,7 +427,7 @@ export default function ResumePage() {
               type="text"
               value={headline}
               onChange={(e) => setHeadline(e.target.value)}
-              placeholder="e.g. Linux Administrator | DevOps | Cloud Infrastructure | Automation"
+              placeholder="e.g. Full-Stack Developer | Product Designer | Data Analyst"
               className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-blue-500 transition"
             />
           </div>
@@ -512,7 +514,7 @@ export default function ResumePage() {
               rows={3}
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
-              placeholder="Linux Administrator with hands-on experience running production Linux and KVM environments..."
+              placeholder="Brief 2-3 sentence summary of your background, core strengths, and target impact..."
               className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-sans leading-relaxed focus:bg-white focus:border-blue-500 transition"
             />
           </div>
@@ -537,7 +539,7 @@ export default function ResumePage() {
               value={newRoleInput}
               onChange={(e) => setNewRoleInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleAddRole()}
-              placeholder="Add another role (e.g. Site Reliability Engineer)..."
+              placeholder="Add a target role or field (e.g. Full-Stack Developer, Product Manager, Data Analyst)..."
               className="p-2 rounded-xl border border-slate-200 bg-slate-50 text-xs flex-1"
             />
             <button onClick={handleAddRole} className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold hover:bg-slate-800">
@@ -568,7 +570,7 @@ export default function ResumePage() {
             value={newSkillName}
             onChange={(e) => setNewSkillName(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleAddSkill()}
-            placeholder="Skill Name (e.g. WireGuard, Terraform)..."
+            placeholder="Skill Name (e.g. React, Python, Figma, SQL, Financial Modeling)..."
             className="p-2.5 rounded-lg border border-slate-200 bg-white text-xs flex-1 font-semibold"
           />
           <select
@@ -688,7 +690,7 @@ export default function ResumePage() {
                     type="text"
                     value={exp.title || ''}
                     onChange={(e) => handleUpdateExperience(expIdx, 'title', e.target.value)}
-                    placeholder="e.g. Linux Administrator"
+                    placeholder="e.g. Software Engineer, Product Manager, Data Analyst"
                     className="w-full p-2 bg-white rounded-lg border border-slate-200 font-semibold text-slate-900"
                   />
                 </div>
@@ -848,7 +850,7 @@ export default function ResumePage() {
                       const arr = e.target.value.split(',').map((t: string) => t.trim()).filter((t: string) => t);
                       handleUpdateProject(projIdx, 'technologies', arr);
                     }}
-                    placeholder="e.g. Python, Go, Linux, ext4/NTFS"
+                    placeholder="e.g. React, Node.js, PostgreSQL, Figma, Python"
                     className="w-full p-2 bg-white rounded-lg border border-slate-200 font-mono text-purple-700"
                   />
                 </div>
