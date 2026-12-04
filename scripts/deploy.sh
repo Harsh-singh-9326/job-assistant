@@ -50,7 +50,7 @@ if [ "$BEHIND_COUNT" -gt 0 ]; then
   CHANGED_FILES="$(git diff --name-only "$OLD_SHA" "$NEW_SHA")"
 else
   log "DEPLOY FORCE START: Re-applying current HEAD $OLD_SHA"
-  CHANGED_FILES="backend/ frontend/"
+  CHANGED_FILES=$'backend/\nfrontend/'
 fi
 
 BACKEND_CHANGED=false
@@ -85,8 +85,12 @@ if [ "$FRONTEND_CHANGED" = true ]; then
   sudo systemctl restart agenthunt-frontend
 fi
 
-sleep 3
-API_CODE="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/openapi.json || echo 000)"
+API_CODE="000"
+for _ in $(seq 1 12); do
+  API_CODE="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/openapi.json || echo 000)"
+  if [ "$API_CODE" = "200" ]; then break; fi
+  sleep 1
+done
 WEB_CODE="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5443/ || echo 000)"
 COMMIT_MSG="$(git log -1 --pretty='%h %an: %s')"
 
