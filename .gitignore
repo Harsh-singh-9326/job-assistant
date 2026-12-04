@@ -11,4 +11,5 @@ backend/uploads/
 .env
 .env.local
 logs/
+*.tsbuildinfo
 .DS_Store

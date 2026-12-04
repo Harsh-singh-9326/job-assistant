@@ -26,26 +26,30 @@ git fetch origin main --quiet
 
 OLD_SHA="$(git rev-parse HEAD)"
 NEW_SHA="$(git rev-parse origin/main)"
+BEHIND_COUNT="$(git rev-list --count HEAD..origin/main)"
 
-if [ "$MODE" = "--if-changed" ] && [ "$OLD_SHA" = "$NEW_SHA" ]; then
+if [ "$MODE" = "--if-changed" ] && [ "$BEHIND_COUNT" -eq 0 ]; then
   exit 0
 fi
 
-# Never overwrite dirty local tracked files silently
+# Discard build-generated metadata noise if present
+git checkout -- frontend/next-env.d.ts 2>/dev/null || true
+
+# Never overwrite real uncommitted tracked edits silently
 if ! git diff --quiet || ! git diff --cached --quiet; then
   log "SKIP: Working tree has uncommitted tracked changes; commit or stash before auto-deploy."
   exit 0
 fi
 
-if [ "$OLD_SHA" != "$NEW_SHA" ]; then
-  log "DEPLOY START: Updating main $OLD_SHA -> $NEW_SHA"
+if [ "$BEHIND_COUNT" -gt 0 ]; then
+  log "DEPLOY START: Updating main $OLD_SHA -> $NEW_SHA ($BEHIND_COUNT new commit(s))"
   if ! git merge --ff-only origin/main >>"$LOG_FILE" 2>&1; then
     log "ERROR: Fast-forward merge failed (branch diverged). Manual resolution needed."
     exit 1
   fi
   CHANGED_FILES="$(git diff --name-only "$OLD_SHA" "$NEW_SHA")"
 else
-  log "DEPLOY FORCE START: Re-applying current HEAD $NEW_SHA"
+  log "DEPLOY FORCE START: Re-applying current HEAD $OLD_SHA"
   CHANGED_FILES="backend/ frontend/"
 fi
 
