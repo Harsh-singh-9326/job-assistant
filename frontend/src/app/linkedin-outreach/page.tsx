@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import {
   Linkedin,
   Mail,
@@ -92,10 +93,10 @@ export default function LinkedInOutreachPage() {
     try {
       setCrawling(true);
       const res = await api.crawlLinkedInPosts();
-      alert(`LinkedIn Stream Discovery Complete: ${res.message}`);
+      toast.success('LinkedIn stream discovery complete', { description: res.message });
       loadData();
     } catch (e: any) {
-      alert(`Discovery error: ${e.message}`);
+      toast.error('Discovery failed', { description: e.message });
     } finally {
       setCrawling(false);
     }
@@ -108,7 +109,7 @@ export default function LinkedInOutreachPage() {
       const cleanRole = post.extracted_job_title?.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Role';
       await api.downloadLinkedInResume(post.id, `Harsh_Singh_${cleanComp}_${cleanRole}_Resume.pdf`);
     } catch (err: any) {
-      alert(`Resume download failed: ${err.message}`);
+      toast.error('Resume download failed', { description: err.message });
     } finally {
       setDownloadingResume(null);
     }
@@ -137,10 +138,10 @@ export default function LinkedInOutreachPage() {
         subject: customSubject,
         body: customBody
       });
-      alert('Email draft updated successfully!');
+      toast.success('Email draft updated');
       loadData();
     } catch (e: any) {
-      alert(`Failed to save draft: ${e.message}`);
+      toast.error('Failed to save draft', { description: e.message });
     } finally {
       setSavingDraft(false);
     }
@@ -158,12 +159,13 @@ export default function LinkedInOutreachPage() {
         custom_body: customBody
       });
       setDispatchSuccess(`Application email with 1-page ATS resume dispatched to ${selectedPostForEmail.extracted_email}!`);
+      toast.success('Application email dispatched');
       setTimeout(() => {
         setSelectedPostForEmail(null);
         loadData();
       }, 1500);
     } catch (err: any) {
-      alert(`Dispatch error: ${err.message}`);
+      toast.error('Dispatch failed', { description: err.message });
     } finally {
       setDispatching(false);
     }
@@ -196,28 +198,26 @@ export default function LinkedInOutreachPage() {
   return (
     <div className="p-4 sm:p-6 md:p-8 space-y-6 max-w-7xl mx-auto w-full">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 p-6 rounded-2xl text-white shadow-xl">
+      <div className="flex flex-col gap-4 border-b border-line pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <div className="flex items-center gap-2">
-            <div className="p-2 bg-blue-500/20 border border-blue-400/30 rounded-xl">
-              <Linkedin className="w-6 h-6 text-blue-400" />
-            </div>
-            <h1 className="text-xl sm:text-2xl font-black tracking-tight">
-              LinkedIn Recruiter Job Post Discovery & Auto-Apply
-            </h1>
+          <div className="font-mono text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+            Live Recruiter Stream
           </div>
-          <p className="text-xs sm:text-sm text-slate-300 mt-2 max-w-2xl">
-            Autonomous engine discovering genuine recruiter hiring posts published within the <span className="text-emerald-400 font-semibold">last 1 hour</span> (<code>f_TPR=r3600</code>) and 24 hours. Evaluates 5-factor fit, tailors 1-page ATS resumes, and dispatches via authenticated SMTP.
+          <h1 className="mt-1 text-xl font-semibold tracking-tight text-ink sm:text-2xl">
+            LinkedIn Recruiter Job Posts
+          </h1>
+          <p className="mt-1 max-w-2xl text-sm text-ink-secondary">
+            Discovers genuine recruiter hiring posts published in the last 1h (<code className="font-mono text-xs text-ink">f_TPR=r3600</code>) and 24h, evaluates 5-factor fit, tailors 1-page ATS resumes, and dispatches via SMTP.
           </p>
         </div>
 
         <button
           onClick={handleCrawlFresh}
           disabled={crawling}
-          className="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-2.5 shadow-lg shadow-blue-600/30 active:scale-95 transition disabled:opacity-50 self-start sm:self-auto"
+          className="inline-flex h-9 items-center gap-2 rounded-md bg-brand-600 px-3.5 text-xs font-medium text-white shadow-card transition-colors hover:bg-brand-700 disabled:opacity-50 self-start sm:self-auto"
         >
-          <RotateCw className={`w-4 h-4 ${crawling ? 'animate-spin' : ''}`} />
-          <span>{crawling ? 'Scanning LinkedIn Streams...' : 'Discover Fresh Posts'}</span>
+          <RotateCw className={`h-3.5 w-3.5 ${crawling ? 'animate-spin' : ''}`} />
+          <span>{crawling ? 'Scanning Streams…' : 'Discover Fresh Posts'}</span>
         </button>
       </div>
 

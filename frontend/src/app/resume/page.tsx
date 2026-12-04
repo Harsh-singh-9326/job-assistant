@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import {
   Upload,
   FileText,
@@ -100,7 +101,7 @@ export default function ResumePage() {
       setTimeout(() => setStatusMessage(null), 5000);
       await loadProfile();
     } catch (err: any) {
-      alert(`Resume upload failed: ${err.message}`);
+      toast.error('Resume upload failed', { description: err.message });
     } finally {
       setUploading(false);
     }
@@ -126,10 +127,11 @@ export default function ResumePage() {
         projects
       });
       setStatusMessage('All changes saved successfully!');
+      toast.success('Profile & resume saved');
       setTimeout(() => setStatusMessage(null), 4000);
       await loadProfile();
     } catch (e: any) {
-      alert(`Failed to save: ${e.message}`);
+      toast.error('Failed to save profile', { description: e.message });
     } finally {
       setSaving(false);
     }

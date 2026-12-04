@@ -2,11 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import {
-  X,
   Sparkles,
   Download,
   Send,
-  Building2,
   ExternalLink,
   ShieldCheck,
   CheckCircle2,
@@ -14,106 +12,142 @@ import {
   Mail,
   Linkedin,
   Copy,
-  Check
+  Check,
+  FileText,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { api } from '@/lib/api';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogBody,
+  DialogFooter,
+  Button,
+  Badge,
+  Input,
+  Textarea,
+  Label,
+} from '@/components/ui';
 
 // 1. Job Detail Modal
-export function JobDetailModal({ job, onClose, onPrepareApply }: { job: any; onClose: () => void; onPrepareApply: (job: any) => void }) {
+export function JobDetailModal({
+  job,
+  onClose,
+  onPrepareApply,
+}: {
+  job: any;
+  onClose: () => void;
+  onPrepareApply: (job: any) => void;
+}) {
   if (!job) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-      <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] sm:max-h-[85vh] flex flex-col shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
-        <div className="p-4 sm:p-5 border-b border-slate-100 flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg sm:text-xl font-bold text-slate-900 leading-snug">{job.title}</h2>
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs sm:text-sm text-slate-600 mt-1">
-              <span className="font-semibold text-slate-800">{job.company_name}</span>
-              <span>&bull;</span>
-              <span>{job.location}</span>
-              <span>&bull;</span>
-              <span className="capitalize">{job.work_type}</span>
-            </div>
-          </div>
-          <button onClick={onClose} aria-label="Close modal" className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 flex-shrink-0">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+    <Dialog open={Boolean(job)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{job.title}</DialogTitle>
+          <DialogDescription>
+            {job.company_name} · {job.location || 'India / Remote'}
+            {job.work_type ? ` · ${job.work_type}` : ''}
+          </DialogDescription>
+        </DialogHeader>
 
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs sm:text-sm text-slate-700 leading-relaxed">
+        <DialogBody className="space-y-5 text-sm text-ink-secondary">
           {job.recruiter_name && (
-            <div className="p-3 bg-purple-50 rounded-xl border border-purple-100 flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface-subtle px-3.5 py-2.5 text-xs">
               <div>
-                <span className="text-xs font-bold text-purple-900">Identified Recruiter: </span>
-                <span className="text-xs font-semibold text-purple-700">{job.recruiter_name}</span>
-                {job.recruiter_email && <span className="text-xs text-purple-600 ml-2">({job.recruiter_email})</span>}
+                <span className="font-medium text-ink-muted">Recruiter: </span>
+                <span className="font-semibold text-ink">{job.recruiter_name}</span>
+                {job.recruiter_email && (
+                  <span className="ml-2 font-mono text-ink-secondary">
+                    {job.recruiter_email}
+                  </span>
+                )}
+              </div>
+              <Badge variant="brand">Contact Found</Badge>
+            </div>
+          )}
+
+          {job.required_skills?.length > 0 && (
+            <div>
+              <h4 className="mb-2 font-mono text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                Required Skills
+              </h4>
+              <div className="flex flex-wrap gap-1.5">
+                {job.required_skills.map((s: string, idx: number) => (
+                  <Badge key={idx} variant="outline">
+                    {s}
+                  </Badge>
+                ))}
               </div>
             </div>
           )}
 
           <div>
-            <h4 className="font-bold text-xs uppercase text-slate-500 tracking-wider mb-2">Required Skills</h4>
-            <div className="flex flex-wrap gap-1.5">
-              {job.required_skills?.map((s: string, idx: number) => (
-                <span key={idx} className="bg-blue-50 text-blue-700 text-xs px-2.5 py-1 rounded-md border border-blue-100 font-medium">
-                  {s}
-                </span>
-              ))}
+            <h4 className="mb-2 font-mono text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+              Job Description
+            </h4>
+            <div className="max-h-72 overflow-y-auto whitespace-pre-line rounded-md border border-line bg-surface-subtle/60 p-4 text-xs leading-relaxed text-ink-secondary">
+              {job.description_raw || job.description || 'No description provided.'}
             </div>
           </div>
+        </DialogBody>
 
-          <div>
-            <h4 className="font-bold text-xs uppercase text-slate-500 tracking-wider mb-2">Full Job Description</h4>
-            <div className="whitespace-pre-line text-slate-600 bg-slate-50 p-3 sm:p-4 rounded-xl border border-slate-100 max-h-72 overflow-y-auto text-xs leading-normal">
-              {job.description_raw}
-            </div>
-          </div>
-        </div>
+        <DialogFooter className="justify-between">
+          <a
+            href={
+              job.application_url ||
+              `https://www.google.com/search?q=${encodeURIComponent(
+                `${job.company_name} ${job.title} career jobs apply`
+              )}`
+            }
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:underline"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            <span>
+              {job.application_url
+                ? 'Open Official Listing'
+                : 'Search Official Career Page'}
+            </span>
+          </a>
 
-        <div className="p-3 sm:p-4 border-t border-slate-100 bg-slate-50/50 rounded-b-2xl flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5">
-          {job.application_url ? (
-            <a
-              href={job.application_url}
-              target="_blank"
-              rel="noreferrer"
-              className="text-xs text-blue-600 hover:underline flex items-center justify-center sm:justify-start gap-1 font-semibold py-1"
-            >
-              <ExternalLink className="w-3.5 h-3.5 text-blue-600" />
-              <span>View Source Listing / Official Career Page</span>
-            </a>
-          ) : (
-            <a
-              href={`https://www.google.com/search?q=${encodeURIComponent(job.company_name + ' ' + job.title + ' career jobs apply')}`}
-              target="_blank"
-              rel="noreferrer"
-              className="text-xs text-blue-600 hover:underline flex items-center justify-center sm:justify-start gap-1 font-semibold py-1"
-            >
-              <ExternalLink className="w-3.5 h-3.5 text-blue-600" />
-              <span>Search Official Career Page</span>
-            </a>
-          )}
-
-          <div className="flex gap-2 w-full sm:w-auto">
-            <button onClick={onClose} className="flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-medium border border-slate-300 text-slate-700 hover:bg-slate-100 transition">
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={onClose}>
               Close
-            </button>
-            <button
-              onClick={() => { onClose(); onPrepareApply(job); }}
-              className="flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 flex items-center justify-center gap-1.5 shadow-sm transition"
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                onClose();
+                onPrepareApply(job);
+              }}
             >
-              <Send className="w-3.5 h-3.5" />
+              <Send className="h-3.5 w-3.5" />
               <span>Prepare Application</span>
-            </button>
+            </Button>
           </div>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
 // 2. Application Preparation & Approval Modal
-export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClose: () => void; onRefresh: () => void }) {
+export function ApplicationModal({
+  app,
+  onClose,
+  onRefresh,
+}: {
+  app: any;
+  onClose: () => void;
+  onRefresh: () => void;
+}) {
   const [submitting, setSubmitting] = useState(false);
   const [answers, setAnswers] = useState<any[]>(app?.form_questions_answers || []);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -131,16 +165,11 @@ export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClos
           job_id: app.job.id,
           job_title: app.job.title,
           company_name: app.job.company_name,
-          description: app.job.description_cleaned || app.job.description_raw
+          description: app.job.description_cleaned || app.job.description_raw,
         });
         if (isMounted) {
           setAtsData(res);
-          // 85% threshold rule: if < 85%, use tailored ATS resume; if >= 85%, use original
-          if (res.needs_tailoring) {
-            setSelectedResumeType('tailored');
-          } else {
-            setSelectedResumeType('original');
-          }
+          setSelectedResumeType(res.needs_tailoring ? 'tailored' : 'original');
         }
       } catch (err) {
         console.error('ATS evaluation error:', err);
@@ -149,7 +178,9 @@ export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClos
       }
     }
     evaluateATS();
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+    };
   }, [app?.job?.id]);
 
   if (!app) return null;
@@ -157,17 +188,13 @@ export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClos
   const unansweredAlertCount = answers.filter((qa: any) => qa.is_unanswered_alert).length;
 
   const handleAnswerChange = (index: number, newAnswer: string) => {
-    setAnswers(prev => prev.map((item, idx) => {
-      if (idx === index) {
-        return {
-          ...item,
-          answer: newAnswer,
-          is_unanswered_alert: false, // mark resolved
-          verified: true
-        };
-      }
-      return item;
-    }));
+    setAnswers((prev) =>
+      prev.map((item, idx) =>
+        idx === index
+          ? { ...item, answer: newAnswer, is_unanswered_alert: false, verified: true }
+          : item
+      )
+    );
   };
 
   const handleApprove = async () => {
@@ -175,133 +202,136 @@ export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClos
       setSubmitting(true);
       await api.approveApplication(app.id, {
         form_questions_answers: answers,
-        resume_type: selectedResumeType
+        resume_type: selectedResumeType,
       });
-      alert(`Application authorized and submitted using ${selectedResumeType === 'tailored' ? 'AI-Tailored ATS' : 'Original'} Resume! Screening answers remembered for future applications.`);
+      toast.success('Application authorized & submitted', {
+        description: `Submitted using ${
+          selectedResumeType === 'tailored' ? 'AI-Tailored ATS' : 'Original'
+        } resume. Screening answers saved.`,
+      });
       onRefresh();
       onClose();
     } catch (e: any) {
-      alert(`Submission error: ${e.message}`);
+      toast.error('Submission failed', { description: e.message });
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-      <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] sm:max-h-[88vh] flex flex-col shadow-2xl border border-slate-200">
-        <div className="p-4 sm:p-5 border-b border-slate-100 flex items-start justify-between gap-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base sm:text-lg font-bold text-slate-900">Application Review Gate</h2>
-              <span className="text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800">
-                {app.mode === 'auto' ? 'Mode B: Auto Apply' : 'Mode A: Assisted Apply'}
-              </span>
-              {unansweredAlertCount > 0 && (
-                <span className="text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-900 flex items-center gap-1 border border-amber-300">
-                  <AlertTriangle className="w-3 h-3 text-amber-600" />
-                  {unansweredAlertCount} Question{unansweredAlertCount > 1 ? 's' : ''} Need Your Answer
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-slate-500 mt-1">
-              Target: <span className="font-semibold text-slate-700">{app.job?.title}</span> at <span className="font-semibold text-slate-700">{app.job?.company_name}</span> ({app.portal_type})
-            </p>
-            {app.job?.application_url && (
-              <div className="mt-2 flex items-center gap-2">
-                <a
-                  href={app.job.application_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100 transition shadow-sm"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>View Official Source Listing / Career Page</span>
-                </a>
-                <span className="text-[11px] text-slate-400 font-medium">Verified Active Listing</span>
-              </div>
+    <Dialog open={Boolean(app)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-3xl">
+        <DialogHeader>
+          <div className="flex flex-wrap items-center gap-2">
+            <DialogTitle>Application Review Gate</DialogTitle>
+            <Badge variant="brand">
+              {app.mode === 'auto' ? 'Auto Apply' : 'Assisted Apply'}
+            </Badge>
+            {unansweredAlertCount > 0 && (
+              <Badge variant="warning">
+                <AlertTriangle className="h-3 w-3" />
+                {unansweredAlertCount} needs answer
+              </Badge>
             )}
           </div>
-          <button onClick={onClose} aria-label="Close modal" className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 flex-shrink-0">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+          <DialogDescription>
+            {app.job?.title} at {app.job?.company_name} ({app.portal_type})
+          </DialogDescription>
+        </DialogHeader>
 
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs sm:text-sm">
-          {/* Unanswered Question Learning Alert */}
-          {unansweredAlertCount > 0 ? (
-            <div className="p-3.5 bg-amber-50 rounded-xl border border-amber-300 flex items-start gap-2.5 text-xs text-amber-950 shadow-sm">
-              <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
-              <div>
-                <span className="font-bold">Employer Screening Alert ({unansweredAlertCount} New): </span>
-                The employer asked question(s) without a prior verified answer. Please review or edit the answer below.
-                <span className="font-semibold text-amber-900 underline ml-1">
-                  AgentHunt will permanently remember your answer and reuse it for all subsequent job applications.
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200/80 flex items-start gap-2.5 text-xs text-emerald-900">
-              <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
-              <div>
-                <span className="font-bold">Human Approval Policy Checkpoint: </span>
-                All answers synthesized from your verified profile and screening rules. Company-preferable defaults applied to work conditions and statutory &ldquo;No&rdquo; applied to regulatory checks.
-              </div>
+        <DialogBody className="space-y-5 text-xs">
+          {app.job?.application_url && (
+            <div className="flex items-center justify-between rounded-md border border-emerald-200 bg-emerald-50/70 px-3.5 py-2">
+              <span className="text-emerald-900 font-medium">
+                Verified active listing
+              </span>
+              <a
+                href={app.job.application_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-emerald-800 hover:underline"
+              >
+                <span>Open Career Page</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
             </div>
           )}
 
-          {/* ATS Score Evaluation (85% Threshold Rule) */}
-          <div className="p-3.5 sm:p-4 rounded-xl border border-slate-200 bg-white shadow-sm space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-              <div className="flex items-center gap-2">
-                <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs ${
-                  loadingAts ? 'bg-slate-100 text-slate-500 animate-pulse' :
-                  atsData?.needs_tailoring ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
-                }`}>
-                  {loadingAts ? '...' : `${atsData?.ats_score}%`}
+          {/* Policy / Unanswered Banner */}
+          {unansweredAlertCount > 0 ? (
+            <div className="flex items-start gap-2.5 rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-950">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <p className="leading-relaxed">
+                <strong>Employer Screening Alert:</strong> Review or edit the{' '}
+                {unansweredAlertCount} unanswered question(s) below. Approved answers are
+                stored for future applications.
+              </p>
+            </div>
+          ) : (
+            <div className="flex items-start gap-2.5 rounded-md border border-line bg-surface-subtle p-3 text-ink-secondary">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+              <p className="leading-relaxed">
+                All screening responses were synthesized from your verified profile and
+                memory bank. Review before authorizing submission.
+              </p>
+            </div>
+          )}
+
+          {/* ATS Compliance Card */}
+          <div className="rounded-md border border-line bg-surface p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`flex h-9 w-12 items-center justify-center rounded-md border font-mono text-xs font-semibold tabular-nums ${
+                    loadingAts
+                      ? 'border-line bg-surface-subtle text-ink-muted'
+                      : atsData?.needs_tailoring
+                      ? 'border-amber-200 bg-amber-50 text-amber-800'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  }`}
+                >
+                  {loadingAts ? '…' : `${atsData?.ats_score}%`}
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                    <span>ATS Resume Compliance Score</span>
-                    <span className="text-[10px] text-slate-400 font-normal">(85% Threshold Rule)</span>
-                  </h4>
-                  <p className="text-[11px] text-slate-500">
-                    {loadingAts ? 'Evaluating keyword alignment & experience match...' : atsData?.recommendation}
+                  <div className="font-semibold text-ink">
+                    ATS Compliance Score (85% Threshold)
+                  </div>
+                  <p className="text-ink-muted">
+                    {loadingAts
+                      ? 'Evaluating keyword alignment…'
+                      : atsData?.recommendation}
                   </p>
                 </div>
               </div>
 
               {!loadingAts && atsData && (
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                  atsData.needs_tailoring
-                    ? 'bg-amber-50 text-amber-800 border-amber-300'
-                    : 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                }`}>
-                  {atsData.needs_tailoring ? 'Score < 85%: Tailoring Required' : 'Score >= 85%: Original Ready'}
-                </span>
+                <Badge variant={atsData.needs_tailoring ? 'warning' : 'success'}>
+                  {atsData.needs_tailoring
+                    ? 'Tailoring Recommended'
+                    : 'Original Meets Threshold'}
+                </Badge>
               )}
             </div>
 
-            {/* Keyword chips */}
             {!loadingAts && atsData && (
-              <div className="space-y-1.5 text-[11px]">
+              <div className="space-y-2">
                 {atsData.matched_keywords?.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <span className="font-semibold text-slate-600 mr-1">Matched Keywords:</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-ink-muted">Matched:</span>
                     {atsData.matched_keywords.slice(0, 8).map((kw: string, i: number) => (
-                      <span key={i} className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 font-medium rounded border border-emerald-200/60">
-                        ✓ {kw}
-                      </span>
+                      <Badge key={i} variant="success">
+                        {kw}
+                      </Badge>
                     ))}
                   </div>
                 )}
                 {atsData.missing_keywords?.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <span className="font-semibold text-slate-600 mr-1">Missing in Original:</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-ink-muted">Missing:</span>
                     {atsData.missing_keywords.slice(0, 6).map((kw: string, i: number) => (
-                      <span key={i} className="px-1.5 py-0.5 bg-amber-50 text-amber-800 font-medium rounded border border-amber-200/60">
+                      <Badge key={i} variant="warning">
                         + {kw}
-                      </span>
+                      </Badge>
                     ))}
                   </div>
                 )}
@@ -309,24 +339,17 @@ export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClos
             )}
           </div>
 
-          {/* Resume Choice Section: Original vs AI-Tailored ATS */}
-          <div className="p-3.5 sm:p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
-            <div className="flex items-center justify-between">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                <span>Select Resume For This Application</span>
-              </h4>
-              <span className="text-[11px] text-slate-500">Pick which document to submit</span>
+          {/* Resume Selection */}
+          <div className="space-y-2">
+            <div className="font-mono text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+              Resume Document
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-              {/* Option A: Original Resume */}
-              <div
-                onClick={() => setSelectedResumeType('original')}
-                className={`p-3 rounded-xl border cursor-pointer transition flex items-start gap-2.5 ${
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <label
+                className={`flex cursor-pointer items-start gap-2.5 rounded-md border p-3 transition-colors ${
                   selectedResumeType === 'original'
-                    ? 'bg-blue-50/80 border-blue-500 shadow-sm ring-1 ring-blue-400'
-                    : 'bg-white border-slate-200 hover:border-slate-300'
+                    ? 'border-brand-600 bg-brand-50/50'
+                    : 'border-line bg-surface hover:border-line-strong'
                 }`}
               >
                 <input
@@ -334,25 +357,21 @@ export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClos
                   name="resume_choice"
                   checked={selectedResumeType === 'original'}
                   onChange={() => setSelectedResumeType('original')}
-                  className="mt-0.5 text-blue-600 focus:ring-blue-500"
+                  className="mt-0.5 accent-brand-600"
                 />
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900">
-                    📄 Original Master Resume
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Submit your base uploaded PDF document without dynamic AI wording changes.
+                <div>
+                  <div className="font-semibold text-ink">Original Master Resume</div>
+                  <p className="mt-0.5 text-ink-muted">
+                    Submit your base uploaded PDF without keyword adjustments.
                   </p>
                 </div>
-              </div>
+              </label>
 
-              {/* Option B: AI-Tailored ATS Resume */}
-              <div
-                onClick={() => setSelectedResumeType('tailored')}
-                className={`p-3 rounded-xl border cursor-pointer transition flex items-start gap-2.5 ${
+              <label
+                className={`flex cursor-pointer items-start gap-2.5 rounded-md border p-3 transition-colors ${
                   selectedResumeType === 'tailored'
-                    ? 'bg-emerald-50/80 border-emerald-500 shadow-sm ring-1 ring-emerald-400'
-                    : 'bg-white border-slate-200 hover:border-slate-300'
+                    ? 'border-emerald-600 bg-emerald-50/50'
+                    : 'border-line bg-surface hover:border-line-strong'
                 }`}
               >
                 <input
@@ -360,31 +379,30 @@ export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClos
                   name="resume_choice"
                   checked={selectedResumeType === 'tailored'}
                   onChange={() => setSelectedResumeType('tailored')}
-                  className="mt-0.5 text-emerald-600 focus:ring-emerald-500"
+                  className="mt-0.5 accent-emerald-700"
                 />
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900 flex items-center gap-1">
-                    <span>⚡ AI-Tailored ATS Resume</span>
-                    <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded font-semibold">Recommended</span>
+                <div>
+                  <div className="flex items-center gap-1.5 font-semibold text-ink">
+                    <span>AI-Tailored ATS Resume</span>
+                    <Badge variant="success">Recommended</Badge>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Tailored with matching keywords, ATS optimization, and JD alignment.
+                  <p className="mt-0.5 text-ink-muted">
+                    Aligned with role keywords while preserving verified experience.
                   </p>
                 </div>
-              </div>
+              </label>
             </div>
           </div>
 
-          <div className="flex items-center justify-between">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Application Form Fields & Screening Answers ({answers.length})
-            </h4>
-            <span className="text-[11px] text-slate-400">
-              Tap any answer to edit
-            </span>
-          </div>
-
+          {/* Screening Q&A */}
           <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                Screening Questions ({answers.length})
+              </span>
+              <span className="text-[11px] text-ink-muted">Click any answer to edit</span>
+            </div>
+
             {answers.map((qa: any, idx: number) => {
               const isAlert = Boolean(qa.is_unanswered_alert);
               const isEditing = editingIndex === idx;
@@ -392,76 +410,49 @@ export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClos
               return (
                 <div
                   key={idx}
-                  className={`p-3 rounded-xl border transition-all ${
+                  className={`rounded-md border p-3 space-y-2 ${
                     isAlert
-                      ? 'border-amber-400 bg-amber-50/70 shadow-sm ring-1 ring-amber-300'
-                      : 'border-slate-200 bg-slate-50/60'
-                  } flex flex-col gap-1.5`}
+                      ? 'border-amber-300 bg-amber-50/50'
+                      : 'border-line bg-surface-subtle/40'
+                  }`}
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                      {isAlert && <AlertTriangle className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" />}
-                      <span>{qa.question}</span>
-                    </span>
-
-                    <div className="flex items-center gap-1.5 self-start sm:self-auto">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-ink">{qa.question}</span>
+                    <div className="flex items-center gap-1.5">
                       {isAlert ? (
-                        <span className="text-[10px] font-bold text-amber-800 bg-amber-200/80 px-2 py-0.5 rounded-full flex items-center gap-1">
-                          Action Required &bull; Will Learn
-                        </span>
+                        <Badge variant="warning">Needs Answer</Badge>
                       ) : qa.source === 'learned_memory_bank' ? (
-                        <span className="text-[10px] font-semibold text-purple-700 bg-purple-100 px-2 py-0.5 rounded-full flex items-center gap-1">
-                          <CheckCircle2 className="w-2.5 h-2.5" /> Learned from Memory
-                        </span>
+                        <Badge variant="brand">Memory Bank</Badge>
                       ) : qa.requires_approval ? (
-                        <span className="text-[10px] font-semibold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full flex items-center gap-1">
-                          <AlertTriangle className="w-2.5 h-2.5" /> Authorization
-                        </span>
+                        <Badge variant="warning">Review</Badge>
                       ) : (
-                        <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full flex items-center gap-1">
-                          <CheckCircle2 className="w-2.5 h-2.5" /> Verified
-                        </span>
+                        <Badge variant="success">Verified</Badge>
                       )}
-
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="xs"
                         onClick={() => setEditingIndex(isEditing ? null : idx)}
-                        className="text-[10px] font-bold text-blue-600 hover:text-blue-800 hover:underline px-1 py-0.5"
                       >
                         {isEditing ? 'Done' : 'Edit'}
-                      </button>
+                      </Button>
                     </div>
                   </div>
 
                   {isAlert && qa.alert_message && (
-                    <p className="text-[11px] text-amber-800 font-medium italic">
-                      {qa.alert_message}
-                    </p>
+                    <p className="text-amber-800 italic">{qa.alert_message}</p>
                   )}
 
                   {isEditing ? (
-                    <div className="mt-1 space-y-1.5">
-                      <textarea
-                        rows={2}
-                        value={qa.answer}
-                        onChange={(e) => handleAnswerChange(idx, e.target.value)}
-                        className="w-full text-xs text-slate-800 bg-white p-2.5 rounded-lg border border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                      />
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => setEditingIndex(null)}
-                          className="px-2.5 py-1 rounded bg-blue-600 text-white text-[11px] font-semibold hover:bg-blue-700"
-                        >
-                          Save Answer
-                        </button>
-                      </div>
-                    </div>
+                    <Textarea
+                      rows={2}
+                      value={qa.answer}
+                      onChange={(e) => handleAnswerChange(idx, e.target.value)}
+                      className="font-mono text-xs"
+                    />
                   ) : (
                     <div
                       onClick={() => setEditingIndex(idx)}
-                      title="Click to edit answer"
-                      className="cursor-pointer text-xs text-slate-700 bg-white p-2.5 rounded-lg border border-slate-200/70 font-mono break-words hover:border-slate-400 hover:bg-slate-50/50 transition-colors"
+                      className="cursor-pointer rounded border border-line bg-surface px-3 py-2 font-mono text-xs text-ink-secondary hover:border-line-strong"
                     >
                       {qa.answer}
                     </div>
@@ -472,42 +463,44 @@ export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClos
           </div>
 
           {app.automation_log && app.automation_log.length > 0 && (
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Automation Execution Log</h4>
-              <div className="bg-slate-900 text-slate-200 p-3 rounded-xl font-mono text-[11px] space-y-1 overflow-x-auto">
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                Execution Log
+              </div>
+              <div className="overflow-x-auto rounded-md bg-sidebar p-3 font-mono text-[11px] text-neutral-300 space-y-1">
                 {app.automation_log.map((log: any, idx: number) => (
                   <div key={idx} className="flex gap-2 min-w-max">
-                    <span className="text-slate-500">{log.timestamp.slice(11, 19)}</span>
-                    <span className="text-emerald-400 font-bold">[{log.action}]</span>
+                    <span className="text-neutral-500">{log.timestamp?.slice(11, 19)}</span>
+                    <span className="text-emerald-400">[{log.action}]</span>
                     <span>{log.details}</span>
                   </div>
                 ))}
               </div>
             </div>
           )}
-        </div>
+        </DialogBody>
 
-        <div className="p-3 sm:p-4 border-t border-slate-100 bg-slate-50/50 rounded-b-2xl flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="text-xs text-slate-500 text-center sm:text-left">
-            Status: <span className="font-semibold text-slate-800">{app.status}</span>
-          </div>
-
-          <div className="flex gap-2 w-full sm:w-auto">
-            <button onClick={onClose} className="flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-medium border border-slate-300 text-slate-700 hover:bg-slate-100 transition">
+        <DialogFooter className="justify-between">
+          <span className="text-xs text-ink-muted">
+            Status: <strong className="text-ink">{app.status}</strong>
+          </span>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={onClose}>
               Close
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="success"
+              size="sm"
               onClick={handleApprove}
               disabled={submitting}
-              className="flex-1 sm:flex-none px-4 sm:px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 transition"
             >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>{submitting ? 'Submitting...' : 'Authorize & Submit'}</span>
-            </button>
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>{submitting ? 'Submitting…' : 'Authorize & Submit'}</span>
+            </Button>
           </div>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -515,25 +508,30 @@ export function ApplicationModal({ app, onClose, onRefresh }: { app: any; onClos
 export function RecruiterOutreachModal({
   recruiter,
   onClose,
-  onRefresh
+  onRefresh,
 }: {
   recruiter: any;
   onClose: () => void;
   onRefresh: () => void;
 }) {
-  const [channel, setChannel] = useState<'email' | 'linkedin_connection' | 'linkedin_message' | 'follow_up' | 'thank_you'>('email');
+  const [channel, setChannel] = useState<
+    'email' | 'linkedin_connection' | 'linkedin_message' | 'follow_up' | 'thank_you'
+  >('email');
   const [draft, setDraft] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  if (!recruiter) return null;
 
   const handleGenerate = async () => {
     try {
       setLoading(true);
       const res = await api.draftOutreach(recruiter.id, channel);
       setDraft(res);
+      toast.success('Draft generated');
     } catch (e: any) {
-      alert(`Error drafting outreach: ${e.message}`);
+      toast.error('Drafting failed', { description: e.message });
     } finally {
       setLoading(false);
     }
@@ -544,11 +542,11 @@ export function RecruiterOutreachModal({
     try {
       setSending(true);
       await api.handleOutreachAction(draft.id, 'send');
-      alert(`Outreach successfully approved and marked as dispatched!`);
+      toast.success('Outreach approved and dispatched');
       onRefresh();
       onClose();
     } catch (e: any) {
-      alert(`Error sending: ${e.message}`);
+      toast.error('Failed to send outreach', { description: e.message });
     } finally {
       setSending(false);
     }
@@ -558,49 +556,46 @@ export function RecruiterOutreachModal({
     if (draft?.body) {
       navigator.clipboard.writeText(draft.body);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      toast.success('Copied to clipboard');
+      setTimeout(() => setCopied(false), 1800);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-      <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] sm:max-h-[85vh] flex flex-col shadow-2xl border border-slate-200">
-        <div className="p-4 sm:p-5 border-b border-slate-100 flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">Personalized Recruiter Outreach</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Recipient: <span className="font-semibold text-slate-800">{recruiter.full_name}</span> &bull; {recruiter.title} at <span className="font-semibold text-slate-800">{recruiter.company_name}</span>
-            </p>
-          </div>
-          <button onClick={onClose} aria-label="Close modal" className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 flex-shrink-0">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+    <Dialog open={Boolean(recruiter)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Personalized Recruiter Outreach</DialogTitle>
+          <DialogDescription>
+            {recruiter.full_name} · {recruiter.title} at {recruiter.company_name}
+          </DialogDescription>
+        </DialogHeader>
 
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs">
-          {/* Channel Selector */}
+        <DialogBody className="space-y-4 text-xs">
           <div>
-            <label className="font-bold text-slate-700 block mb-1.5">Select Outreach Channel</label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+            <Label>Outreach Channel</Label>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
               {[
                 { id: 'email', label: 'Email Outreach', icon: Mail },
-                { id: 'linkedin_connection', label: 'LinkedIn Connection (<=300 chars)', icon: Linkedin },
-                { id: 'linkedin_message', label: 'LinkedIn Message / InMail', icon: Linkedin },
-                { id: 'follow_up', label: 'Application Follow-up', icon: Mail },
+                { id: 'linkedin_connection', label: 'LinkedIn Note (≤300)', icon: Linkedin },
+                { id: 'linkedin_message', label: 'LinkedIn Message', icon: Linkedin },
+                { id: 'follow_up', label: 'Follow-up Email', icon: Mail },
                 { id: 'thank_you', label: 'Thank-You Note', icon: Mail },
               ].map((c) => {
                 const Icon = c.icon;
+                const active = channel === c.id;
                 return (
                   <button
                     key={c.id}
+                    type="button"
                     onClick={() => setChannel(c.id as any)}
-                    className={`p-2.5 rounded-xl border text-left flex items-center gap-2 font-medium transition ${
-                      channel === c.id
-                        ? 'border-purple-600 bg-purple-50 text-purple-900 font-semibold'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    className={`flex items-center gap-2 rounded-md border px-3 py-2 text-left font-medium transition-colors ${
+                      active
+                        ? 'border-brand-600 bg-brand-50 text-brand-800'
+                        : 'border-line bg-surface text-ink-secondary hover:bg-surface-subtle hover:text-ink'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5 text-purple-600 flex-shrink-0" />
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">{c.label}</span>
                   </button>
                 );
@@ -609,206 +604,241 @@ export function RecruiterOutreachModal({
           </div>
 
           <div className="flex justify-end">
-            <button
+            <Button
+              variant="primary"
+              size="sm"
               onClick={handleGenerate}
               disabled={loading}
-              className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-purple-600 text-white font-semibold hover:bg-purple-700 flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 transition"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{loading ? 'AI Drafting...' : 'Generate Personalized Message'}</span>
-            </button>
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{loading ? 'Drafting…' : 'Generate Message'}</span>
+            </Button>
           </div>
 
           {draft && (
-            <div className="space-y-3 pt-3 border-t border-slate-100">
+            <div className="space-y-3 border-t border-line pt-4">
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Subject</label>
-                <input
+                <Label htmlFor="outreach-subject">Subject</Label>
+                <Input
+                  id="outreach-subject"
                   type="text"
                   value={draft.subject || ''}
                   onChange={(e) => setDraft({ ...draft, subject: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 text-xs bg-slate-50 font-medium"
                 />
               </div>
 
               <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="font-bold text-slate-700">Message Content</label>
-                  <button
-                    onClick={copyToClipboard}
-                    className="text-[11px] text-blue-600 hover:text-blue-700 flex items-center gap-1 font-medium"
-                  >
-                    {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                    <span>{copied ? 'Copied!' : 'Copy to Clipboard'}</span>
-                  </button>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <Label htmlFor="outreach-body" className="mb-0">
+                    Message Body
+                  </Label>
+                  <Button variant="ghost" size="xs" onClick={copyToClipboard}>
+                    {copied ? (
+                      <Check className="h-3 w-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    <span>{copied ? 'Copied' : 'Copy'}</span>
+                  </Button>
                 </div>
-                <textarea
+                <Textarea
+                  id="outreach-body"
                   rows={7}
                   value={draft.body || ''}
                   onChange={(e) => setDraft({ ...draft, body: e.target.value })}
-                  className="w-full p-3 rounded-xl border border-slate-200 text-xs bg-slate-50 font-sans leading-relaxed"
                 />
               </div>
             </div>
           )}
-        </div>
+        </DialogBody>
 
-        <div className="p-3 sm:p-4 border-t border-slate-100 bg-slate-50/50 rounded-b-2xl flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="text-xs text-slate-500 text-center sm:text-left">
-            Channel: <span className="font-semibold text-slate-800 capitalize">{channel.replace('_', ' ')}</span>
-          </div>
-
-          <div className="flex gap-2 w-full sm:w-auto">
-            <button onClick={onClose} className="flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-medium border border-slate-300 text-slate-700 hover:bg-slate-100 transition">
+        <DialogFooter className="justify-between">
+          <span className="text-xs text-ink-muted capitalize">
+            Channel: <strong className="text-ink">{channel.replace(/_/g, ' ')}</strong>
+          </span>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={onClose}>
               Close
-            </button>
+            </Button>
             {draft && (
-              <button
+              <Button
+                variant="primary"
+                size="sm"
                 onClick={handleSend}
                 disabled={sending}
-                className="flex-1 sm:flex-none px-4 sm:px-5 py-2 rounded-xl text-xs font-bold bg-purple-600 text-white hover:bg-purple-700 flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 transition"
               >
-                <Send className="w-3.5 h-3.5" />
-                <span>{sending ? 'Dispatching...' : 'Approve & Send'}</span>
-              </button>
+                <Send className="h-3.5 w-3.5" />
+                <span>{sending ? 'Sending…' : 'Approve & Send'}</span>
+              </Button>
             )}
           </div>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
 // 4. ATS Resume & Cover Letter Modal
-export function ResumeModal({ resume, onClose }: { resume: any; onClose: () => void }) {
+export function ResumeModal({
+  resume,
+  onClose,
+}: {
+  resume: any;
+  onClose: () => void;
+}) {
   const [activeTab, setActiveTab] = useState<'resume' | 'cover_letter'>('resume');
 
-  if (!resume) {
-    return (
-      <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-        <div className="bg-white rounded-2xl max-w-sm w-full p-6 text-center space-y-3 shadow-2xl border border-slate-200">
-          <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
-          <h3 className="font-bold text-slate-900 text-sm">Compiling ATS-Optimized Resume</h3>
-          <p className="text-xs text-slate-500">Aligning genuine competencies with the 85% ATS score threshold...</p>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-      <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] sm:max-h-[88vh] flex flex-col shadow-2xl border border-slate-200">
-        <div className="p-4 sm:p-5 border-b border-slate-100 flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-snug">{resume.title}</h2>
-            <div className="flex flex-wrap gap-2 text-xs text-slate-500 mt-1">
-              <span>ATS Compliance: <strong className="text-emerald-600">100% Validated</strong></span>
-              <span>&bull;</span>
-              <span>Anti-Hallucination: <strong className="text-blue-600">Verified Genuine</strong></span>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className={resume ? 'max-w-3xl' : 'max-w-sm'}>
+        {!resume ? (
+          <DialogBody className="py-8 text-center space-y-3">
+            <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-brand-600 border-t-transparent" />
+            <div className="text-sm font-semibold text-ink">
+              Compiling ATS-Optimized Resume
             </div>
-          </div>
-          <button onClick={onClose} aria-label="Close modal" className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 flex-shrink-0">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+            <p className="text-xs text-ink-muted">
+              Aligning verified experience with role keywords…
+            </p>
+          </DialogBody>
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle>{resume.title}</DialogTitle>
+              <DialogDescription>
+                Single-column ATS compliant · Verified genuine experience
+              </DialogDescription>
+            </DialogHeader>
 
-        {/* Tab Switcher */}
-        <div className="px-4 sm:px-6 pt-3 flex gap-4 border-b border-slate-100 text-xs font-bold">
-          <button
-            onClick={() => setActiveTab('resume')}
-            className={`pb-2.5 border-b-2 transition ${
-              activeTab === 'resume' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            ATS Resume Preview
-          </button>
-          <button
-            onClick={() => setActiveTab('cover_letter')}
-            className={`pb-2.5 border-b-2 transition ${
-              activeTab === 'cover_letter' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            Tailored Cover Letter
-          </button>
-        </div>
+            <div className="flex gap-4 border-b border-line px-6 pt-2 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => setActiveTab('resume')}
+                className={`border-b-2 pb-2.5 transition-colors ${
+                  activeTab === 'resume'
+                    ? 'border-brand-600 text-brand-600'
+                    : 'border-transparent text-ink-muted hover:text-ink'
+                }`}
+              >
+                ATS Resume Preview
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('cover_letter')}
+                className={`border-b-2 pb-2.5 transition-colors ${
+                  activeTab === 'cover_letter'
+                    ? 'border-brand-600 text-brand-600'
+                    : 'border-transparent text-ink-muted hover:text-ink'
+                }`}
+              >
+                Tailored Cover Letter
+              </button>
+            </div>
 
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs text-slate-700">
-          {activeTab === 'resume' ? (
-            <div className="space-y-4">
-              <div>
-                <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider mb-1">Targeted Professional Summary</h4>
-                <p className="bg-slate-50 p-3 rounded-xl border border-slate-100 leading-relaxed text-slate-800">
-                  {resume.targeted_summary}
-                </p>
-              </div>
+            <DialogBody className="space-y-4 text-xs text-ink-secondary">
+              {activeTab === 'resume' ? (
+                <div className="space-y-4">
+                  <div>
+                    <h4 className="mb-1.5 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+                      Targeted Summary
+                    </h4>
+                    <p className="rounded-md border border-line bg-surface-subtle/60 p-3.5 leading-relaxed text-ink">
+                      {resume.targeted_summary}
+                    </p>
+                  </div>
 
-              <div>
-                <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider mb-2">Highlighted Technical Skills</h4>
-                <div className="space-y-2">
-                  {resume.highlighted_skills?.map((cat: any, idx: number) => (
-                    <div key={idx} className="bg-slate-50 p-2.5 rounded-lg border border-slate-100">
-                      <span className="font-bold text-slate-800">{cat.category}: </span>
-                      <span className="text-slate-700">{Array.isArray(cat.skills) ? cat.skills.join(', ') : cat.skills}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider mb-2">Optimized Experience Bullets</h4>
-                <div className="space-y-3">
-                  {resume.optimized_experience?.map((exp: any, idx: number) => (
-                    <div key={idx} className="p-3 rounded-xl border border-slate-200">
-                      <div className="font-bold text-slate-900 text-xs">
-                        {exp.title} &bull; <span className="text-blue-600">{exp.company}</span> <span className="text-slate-500 font-normal">({exp.start_date} - {exp.end_date || 'Present'})</span>
-                      </div>
-                      <ul className="mt-2 space-y-1 text-slate-600 list-disc list-inside">
-                        {exp.bullet_points?.map((bp: string, bpIdx: number) => (
-                          <li key={bpIdx}>{bp}</li>
+                  {resume.highlighted_skills?.length > 0 && (
+                    <div>
+                      <h4 className="mb-1.5 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+                        Highlighted Technical Skills
+                      </h4>
+                      <div className="space-y-1.5">
+                        {resume.highlighted_skills.map((cat: any, idx: number) => (
+                          <div
+                            key={idx}
+                            className="rounded-md border border-line bg-surface-subtle/40 px-3 py-2"
+                          >
+                            <span className="font-semibold text-ink">
+                              {cat.category}:{' '}
+                            </span>
+                            <span>
+                              {Array.isArray(cat.skills)
+                                ? cat.skills.join(', ')
+                                : cat.skills}
+                            </span>
+                          </div>
                         ))}
-                      </ul>
+                      </div>
                     </div>
-                  ))}
+                  )}
+
+                  {resume.optimized_experience?.length > 0 && (
+                    <div>
+                      <h4 className="mb-1.5 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+                        Optimized Experience
+                      </h4>
+                      <div className="space-y-3">
+                        {resume.optimized_experience.map((exp: any, idx: number) => (
+                          <div key={idx} className="rounded-md border border-line p-3.5">
+                            <div className="font-semibold text-ink">
+                              {exp.title} ·{' '}
+                              <span className="text-brand-600">{exp.company}</span>{' '}
+                              <span className="font-mono font-normal text-ink-muted">
+                                ({exp.start_date} – {exp.end_date || 'Present'})
+                              </span>
+                            </div>
+                            <ul className="mt-2 list-inside list-disc space-y-1 text-ink-secondary">
+                              {exp.bullet_points?.map((bp: string, bpIdx: number) => (
+                                <li key={bpIdx}>{bp}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-            </div>
-          ) : (
-            <div>
-              <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider mb-2">Customized Opportunity Cover Letter</h4>
-              <div className="whitespace-pre-line bg-slate-50 p-4 sm:p-5 rounded-xl border border-slate-200 font-serif text-slate-800 leading-relaxed text-xs sm:text-sm">
-                {resume.cover_letter_text}
-              </div>
-            </div>
-          )}
-        </div>
+              ) : (
+                <div>
+                  <h4 className="mb-1.5 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+                    Customized Cover Letter
+                  </h4>
+                  <div className="whitespace-pre-line rounded-md border border-line bg-surface-subtle/50 p-4 text-sm leading-relaxed text-ink">
+                    {resume.cover_letter_text}
+                  </div>
+                </div>
+              )}
+            </DialogBody>
 
-        <div className="p-3 sm:p-4 border-t border-slate-100 bg-slate-50/50 rounded-b-2xl flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="text-xs text-slate-500 font-medium text-center sm:text-left">
-            Export format: Single-Column ATS Standard
-          </div>
-
-          <div className="flex gap-2 w-full sm:w-auto">
-            <a
-              href={`/api/v1/resumes/${resume.id}/download/docx`}
-              target="_blank"
-              download
-              className="flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-1.5 shadow-sm transition"
-            >
-              <Download className="w-3.5 h-3.5 text-blue-600" />
-              <span>DOCX</span>
-            </a>
-            <a
-              href={`/api/v1/resumes/${resume.id}/download/pdf`}
-              target="_blank"
-              download
-              className="flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 flex items-center justify-center gap-1.5 shadow-sm transition"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>PDF</span>
-            </a>
-          </div>
-        </div>
-      </div>
-    </div>
+            <DialogFooter className="justify-between">
+              <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+                <FileText className="h-3.5 w-3.5" />
+                Single-Column ATS Standard
+              </span>
+              <div className="flex items-center gap-2">
+                <a
+                  href={`/api/v1/resumes/${resume.id}/download/docx`}
+                  target="_blank"
+                  download
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-xs font-medium text-ink hover:bg-surface-subtle transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5 text-brand-600" />
+                  <span>DOCX</span>
+                </a>
+                <a
+                  href={`/api/v1/resumes/${resume.id}/download/pdf`}
+                  target="_blank"
+                  download
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-brand-600 px-3 text-xs font-medium text-white hover:bg-brand-700 transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>PDF</span>
+                </a>
+              </div>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

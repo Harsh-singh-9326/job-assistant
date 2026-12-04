@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { toast } from 'sonner';
 import {
   Mail,
   ShieldCheck,
@@ -194,10 +195,10 @@ export default function SMTPPage() {
         use_ssl: useSsl,
         is_enabled: true
       });
-      alert('SMTP settings saved securely!');
+      toast.success('SMTP settings saved securely');
       loadExistingConfig();
     } catch (err: any) {
-      alert(`Save error: ${err.message}`);
+      toast.error('Failed to save SMTP settings', { description: err.message });
     } finally {
       setSaving(false);
     }
@@ -242,37 +243,37 @@ export default function SMTPPage() {
         </div>
       </div>
 
-      {/* Step-by-Step Gmail Guide (Expandable & Clear) */}
-      <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white p-5 sm:p-6 rounded-3xl shadow-xl space-y-3.5">
-        <div className="flex items-center gap-2 text-amber-400 font-extrabold text-xs sm:text-sm uppercase tracking-wider">
-          <Sparkles className="w-4 h-4" />
+      {/* Step-by-Step Gmail Guide */}
+      <div className="rounded-lg border border-sidebar-border bg-sidebar p-5 text-white shadow-card space-y-3.5">
+        <div className="flex items-center gap-2 font-mono text-xs font-medium uppercase tracking-wider text-amber-400">
+          <Sparkles className="h-3.5 w-3.5" />
           <span>How to Get Your Gmail App Password in 60 Seconds</span>
         </div>
-        <p className="text-xs text-slate-300 leading-relaxed">
+        <p className="text-xs text-neutral-300 leading-relaxed">
           Google requires an <strong>App Password</strong> (a 16-letter passcode) when sending automated emails from third-party tools. Your normal Gmail password will not work.
         </p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 text-xs">
-          <div className="p-3 bg-white/10 rounded-xl backdrop-blur-sm border border-white/10">
-            <span className="font-bold text-amber-300 block mb-1">Step 1</span>
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-1 text-xs">
+          <div className="p-3 bg-sidebar-surface rounded-md border border-sidebar-border">
+            <span className="font-mono text-[11px] font-semibold text-amber-300 block mb-1">STEP 01</span>
             Go to your{' '}
             <a
               href="https://myaccount.google.com/security"
               target="_blank"
               rel="noreferrer"
-              className="text-blue-300 underline font-semibold inline-flex items-center gap-0.5"
+              className="text-brand-200 underline font-medium inline-flex items-center gap-0.5"
             >
               Google Security Page <ExternalLink className="w-2.5 h-2.5" />
             </a>
           </div>
 
-          <div className="p-3 bg-white/10 rounded-xl backdrop-blur-sm border border-white/10">
-            <span className="font-bold text-amber-300 block mb-1">Step 2</span>
+          <div className="p-3 bg-sidebar-surface rounded-md border border-sidebar-border">
+            <span className="font-mono text-[11px] font-semibold text-amber-300 block mb-1">STEP 02</span>
             Ensure <strong>2-Step Verification</strong> is enabled on your account.
           </div>
 
-          <div className="p-3 bg-white/10 rounded-xl backdrop-blur-sm border border-white/10">
-            <span className="font-bold text-amber-300 block mb-1">Step 3</span>
+          <div className="p-3 bg-sidebar-surface rounded-md border border-sidebar-border">
+            <span className="font-mono text-[11px] font-semibold text-amber-300 block mb-1">STEP 03</span>
             Open{' '}
             <a
               href="https://myaccount.google.com/apppasswords"

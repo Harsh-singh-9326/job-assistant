@@ -1,8 +1,21 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { FileCheck2, Download, CheckCircle2, ShieldCheck, Mail, Sparkles, FileText } from 'lucide-react';
+import { Download, ShieldCheck, Mail, Sparkles } from 'lucide-react';
+import { toast } from 'sonner';
 import { api } from '@/lib/api';
+import {
+  PageContainer,
+  PageHeader,
+  Card,
+  CardHeader,
+  CardTitle,
+  CardContent,
+  Button,
+  Select,
+  Label,
+  Badge,
+} from '@/components/ui';
 
 export default function ATSBuilderPage() {
   const [jobs, setJobs] = useState<any[]>([]);
@@ -11,12 +24,15 @@ export default function ATSBuilderPage() {
   const [resumeData, setResumeData] = useState<any>(null);
 
   useEffect(() => {
-    api.getJobs().then(res => {
-      setJobs(res.items || []);
-      if (res.items && res.items.length > 0) {
-        setSelectedJobId(res.items[0].id);
-      }
-    });
+    api
+      .getJobs()
+      .then((res) => {
+        setJobs(res.items || []);
+        if (res.items && res.items.length > 0) {
+          setSelectedJobId(res.items[0].id);
+        }
+      })
+      .catch(() => null);
   }, []);
 
   const handleGenerate = async () => {
@@ -25,126 +41,143 @@ export default function ATSBuilderPage() {
       setOptimizing(true);
       const res = await api.optimizeResume(selectedJobId);
       setResumeData(res);
-      alert('ATS Resume & Cover Letter tailored successfully! PDF and DOCX generated.');
+      toast.success('ATS resume & cover letter generated', {
+        description: 'PDF and DOCX exports are ready for download.',
+      });
     } catch (e: any) {
-      alert(`Optimization error: ${e.message}`);
+      toast.error('Optimization failed', { description: e.message });
     } finally {
       setOptimizing(false);
     }
   };
 
   return (
-    <div className="p-4 sm:p-6 md:p-8 space-y-6 max-w-5xl mx-auto w-full">
-      {/* Header */}
-      <div>
-        <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-          <FileCheck2 className="w-5 sm:w-6 h-5 sm:h-6 text-blue-600" />
-          <span>ATS Resume & Cover Letter Engine</span>
-        </h1>
-        <p className="text-xs text-slate-500 mt-1">
-          Targeted resume tailoring without hallucination: highlights verified cloud, DevOps, and Linux achievements.
-        </p>
-      </div>
+    <PageContainer className="max-w-5xl">
+      <PageHeader
+        eyebrow="Document Engine"
+        title="ATS Resume & Cover Letter Builder"
+        description="Targeted single-column resume tailoring with strict anti-hallucination guarantees."
+      />
 
-      {/* Target Job Selector & Action */}
-      <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200/80 shadow-sm space-y-4">
-        <label className="text-xs font-bold uppercase tracking-wider text-slate-700 block">
-          Select Shortlisted Opportunity to Optimize For
-        </label>
-        <div className="flex flex-col sm:flex-row gap-3">
-          <select
-            value={selectedJobId}
-            onChange={(e) => setSelectedJobId(e.target.value)}
-            className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800"
-          >
-            {jobs.map((j) => (
-              <option key={j.id} value={j.id}>
-                {j.title} &bull; {j.company_name} ({j.location})
-              </option>
-            ))}
-          </select>
+      <Card className="p-5 space-y-4">
+        <div>
+          <Label htmlFor="ats-job-select">Target Opportunity</Label>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <Select
+              id="ats-job-select"
+              value={selectedJobId}
+              onChange={(e) => setSelectedJobId(e.target.value)}
+              className="flex-1"
+            >
+              {jobs.length === 0 && <option value="">No discovered jobs yet</option>}
+              {jobs.map((j) => (
+                <option key={j.id} value={j.id}>
+                  {j.title} · {j.company_name} ({j.location})
+                </option>
+              ))}
+            </Select>
 
-          <button
-            onClick={handleGenerate}
-            disabled={optimizing || !selectedJobId}
-            className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs hover:bg-blue-700 transition flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>{optimizing ? 'Tailoring Document...' : 'Generate ATS Resume'}</span>
-          </button>
+            <Button
+              variant="primary"
+              size="md"
+              onClick={handleGenerate}
+              disabled={optimizing || !selectedJobId}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{optimizing ? 'Tailoring…' : 'Generate ATS Resume'}</span>
+            </Button>
+          </div>
         </div>
 
-        {/* Anti-Hallucination Guarantee Pill */}
-        <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-100 flex items-center gap-2 text-xs text-emerald-900">
-          <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+        <div className="flex items-start gap-2.5 rounded-md border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
           <span>
-            <strong>Anti-Hallucination Guarantee Active:</strong> Preserves exact companies, verified dates, and actual certifications. Never fabricates experience.
+            <strong>Zero-Fabrication Guardrail:</strong> Preserves exact employers,
+            verified dates, and real certifications. Never invents experience.
           </span>
         </div>
-      </div>
+      </Card>
 
-      {/* Generated Resume Display */}
       {resumeData && (
-        <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-100 gap-3">
+        <Card>
+          <CardHeader className="flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h2 className="text-base font-bold text-slate-900">{resumeData.title}</h2>
-              <span className="text-xs text-slate-500">100% ATS Single-Column Layout &bull; Version {resumeData.version}</span>
+              <div className="flex items-center gap-2">
+                <CardTitle className="text-base">{resumeData.title}</CardTitle>
+                <Badge variant="success">ATS Validated</Badge>
+              </div>
+              <p className="mt-0.5 font-mono text-[11px] text-ink-muted">
+                Single-Column Standard · Version {resumeData.version}
+              </p>
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex items-center gap-2">
               <a
                 href={`/api/v1/resumes/${resumeData.id}/download/docx`}
                 download
-                className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 shadow-sm"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-xs font-medium text-ink hover:bg-surface-subtle transition-colors"
               >
-                <Download className="w-3.5 h-3.5 text-blue-600" />
-                <span>Export DOCX</span>
+                <Download className="h-3.5 w-3.5 text-brand-600" />
+                <span>DOCX</span>
               </a>
               <a
                 href={`/api/v1/resumes/${resumeData.id}/download/pdf`}
                 download
-                className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 flex items-center gap-1.5 shadow-sm"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-brand-600 px-3 text-xs font-medium text-white hover:bg-brand-700 transition-colors"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export PDF</span>
+                <Download className="h-3.5 w-3.5" />
+                <span>PDF</span>
               </a>
             </div>
-          </div>
+          </CardHeader>
 
-          {/* Professional Summary */}
-          <div>
-            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">Targeted Professional Summary</h4>
-            <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100 text-xs text-slate-800 leading-relaxed font-sans">
-              {resumeData.targeted_summary}
+          <CardContent className="space-y-5 text-xs">
+            <div>
+              <h4 className="mb-1.5 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+                Targeted Summary
+              </h4>
+              <div className="rounded-md border border-line bg-surface-subtle/50 p-3.5 leading-relaxed text-ink">
+                {resumeData.targeted_summary}
+              </div>
             </div>
-          </div>
 
-          {/* Highlighted Technical Skills */}
-          <div>
-            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Categorized Technical Competencies</h4>
-            <div className="space-y-1.5">
-              {resumeData.highlighted_skills?.map((cat: any, idx: number) => (
-                <div key={idx} className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-xs">
-                  <strong className="text-slate-900">{cat.category}: </strong>
-                  <span className="text-slate-700">{Array.isArray(cat.skills) ? cat.skills.join(', ') : cat.skills}</span>
+            {resumeData.highlighted_skills?.length > 0 && (
+              <div>
+                <h4 className="mb-1.5 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+                  Technical Competencies
+                </h4>
+                <div className="space-y-1.5">
+                  {resumeData.highlighted_skills.map((cat: any, idx: number) => (
+                    <div
+                      key={idx}
+                      className="rounded-md border border-line bg-surface-subtle/40 px-3 py-2"
+                    >
+                      <strong className="text-ink">{cat.category}: </strong>
+                      <span className="text-ink-secondary">
+                        {Array.isArray(cat.skills)
+                          ? cat.skills.join(', ')
+                          : cat.skills}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </div>
+              </div>
+            )}
 
-          {/* Tailored Cover Letter */}
-          <div>
-            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-              <Mail className="w-3.5 h-3.5 text-blue-600" />
-              <span>Personalized Cover Letter</span>
-            </h4>
-            <div className="whitespace-pre-line p-5 bg-slate-50 rounded-xl border border-slate-200 text-xs font-serif text-slate-800 leading-relaxed">
-              {resumeData.cover_letter_text}
-            </div>
-          </div>
-        </div>
+            {resumeData.cover_letter_text && (
+              <div>
+                <h4 className="mb-1.5 flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+                  <Mail className="h-3.5 w-3.5" />
+                  <span>Tailored Cover Letter</span>
+                </h4>
+                <div className="whitespace-pre-line rounded-md border border-line bg-surface-subtle/50 p-4 text-sm leading-relaxed text-ink">
+                  {resumeData.cover_letter_text}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       )}
-    </div>
+    </PageContainer>
   );
 }

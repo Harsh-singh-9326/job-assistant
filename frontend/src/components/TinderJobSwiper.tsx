@@ -6,19 +6,17 @@ import {
   MapPin,
   Briefcase,
   IndianRupee,
-  Sparkles,
   ExternalLink,
-  ChevronDown,
-  ChevronUp,
   X,
-  Heart,
+  Check,
   Zap,
   RotateCcw,
   Info,
-  CheckCircle2,
-  ShieldCheck,
-  Globe
+  Globe,
+  Layers,
 } from 'lucide-react';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
 
 interface TinderJobSwiperProps {
   jobs: any[];
@@ -33,7 +31,7 @@ export default function TinderJobSwiper({
   onApply,
   onSuperLike,
   onReject,
-  onViewDetails
+  onViewDetails,
 }: TinderJobSwiperProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
@@ -47,7 +45,6 @@ export default function TinderJobSwiper({
   const currentJob = jobs && jobs.length > currentIndex ? jobs[currentIndex] : null;
   const nextJob = jobs && jobs.length > currentIndex + 1 ? jobs[currentIndex + 1] : null;
 
-  // Touch & Mouse drag handlers for mobile gesture swiping
   const handleTouchStart = (e: React.TouchEvent | React.MouseEvent) => {
     setIsDragging(true);
     setSwipeDirection(null);
@@ -64,37 +61,81 @@ export default function TinderJobSwiper({
     const diffY = clientY - dragStartRef.current.y;
     setDragOffset({ x: diffX, y: diffY });
 
-    if (diffX > 60) {
-      setSwipeDirection('right');
-    } else if (diffX < -60) {
-      setSwipeDirection('left');
-    } else if (diffY < -80) {
-      setSwipeDirection('up');
-    } else {
-      setSwipeDirection(null);
-    }
+    if (diffX > 60) setSwipeDirection('right');
+    else if (diffX < -60) setSwipeDirection('left');
+    else if (diffY < -80) setSwipeDirection('up');
+    else setSwipeDirection(null);
   };
 
   const handleTouchEnd = () => {
     if (!isDragging) return;
     setIsDragging(false);
 
-    if (dragOffset.x > 110) {
-      triggerRightSwipe();
-    } else if (dragOffset.x < -110) {
-      triggerLeftSwipe();
-    } else if (dragOffset.y < -120) {
-      triggerSuperLike();
-    } else {
-      // Snap back
+    if (dragOffset.x > 110) triggerRightSwipe();
+    else if (dragOffset.x < -110) triggerLeftSwipe();
+    else if (dragOffset.y < -120) triggerSuperLike();
+    else {
       setDragOffset({ x: 0, y: 0 });
       setSwipeDirection(null);
     }
   };
 
-  // Keyboard navigation: Left Arrow (Pass), Right Arrow (Apply), Up Arrow (Super Like)
+  const triggerLeftSwipe = () => {
+    if (!currentJob) return;
+    setDragOffset({ x: -420, y: 0 });
+    setSwipeDirection('left');
+    setTimeout(() => {
+      setHistory((prev) => [...prev, currentIndex]);
+      onReject(currentJob);
+      setCurrentIndex((prev) => prev + 1);
+      setDragOffset({ x: 0, y: 0 });
+      setSwipeDirection(null);
+    }, 180);
+  };
+
+  const triggerRightSwipe = () => {
+    if (!currentJob) return;
+    setDragOffset({ x: 420, y: 0 });
+    setSwipeDirection('right');
+    setTimeout(() => {
+      setHistory((prev) => [...prev, currentIndex]);
+      onApply(currentJob);
+      setCurrentIndex((prev) => prev + 1);
+      setDragOffset({ x: 0, y: 0 });
+      setSwipeDirection(null);
+    }, 180);
+  };
+
+  const triggerSuperLike = () => {
+    if (!currentJob) return;
+    setDragOffset({ x: 0, y: -420 });
+    setSwipeDirection('up');
+    setTimeout(() => {
+      setHistory((prev) => [...prev, currentIndex]);
+      onSuperLike(currentJob);
+      setCurrentIndex((prev) => prev + 1);
+      setDragOffset({ x: 0, y: 0 });
+      setSwipeDirection(null);
+    }, 180);
+  };
+
+  const triggerUndo = () => {
+    if (history.length === 0) return;
+    const prevIdx = history[history.length - 1];
+    setHistory((prev) => prev.slice(0, -1));
+    setCurrentIndex(prevIdx);
+    setDragOffset({ x: 0, y: 0 });
+    setSwipeDirection(null);
+  };
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
       if (e.key === 'ArrowLeft') triggerLeftSwipe();
       if (e.key === 'ArrowRight') triggerRightSwipe();
       if (e.key === 'ArrowUp') triggerSuperLike();
@@ -103,303 +144,242 @@ export default function TinderJobSwiper({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [currentIndex, jobs]);
 
-  const triggerLeftSwipe = () => {
-    if (!currentJob) return;
-    setDragOffset({ x: -450, y: 0 });
-    setSwipeDirection('left');
-    setTimeout(() => {
-      setHistory(prev => [...prev, currentIndex]);
-      onReject(currentJob);
-      setCurrentIndex(prev => prev + 1);
-      setDragOffset({ x: 0, y: 0 });
-      setSwipeDirection(null);
-    }, 220);
-  };
-
-  const triggerRightSwipe = () => {
-    if (!currentJob) return;
-    setDragOffset({ x: 450, y: 0 });
-    setSwipeDirection('right');
-    setTimeout(() => {
-      setHistory(prev => [...prev, currentIndex]);
-      onApply(currentJob);
-      setCurrentIndex(prev => prev + 1);
-      setDragOffset({ x: 0, y: 0 });
-      setSwipeDirection(null);
-    }, 220);
-  };
-
-  const triggerSuperLike = () => {
-    if (!currentJob) return;
-    setDragOffset({ x: 0, y: -450 });
-    setSwipeDirection('up');
-    setTimeout(() => {
-      setHistory(prev => [...prev, currentIndex]);
-      onSuperLike(currentJob);
-      setCurrentIndex(prev => prev + 1);
-      setDragOffset({ x: 0, y: 0 });
-      setSwipeDirection(null);
-    }, 220);
-  };
-
-  const triggerUndo = () => {
-    if (history.length === 0) return;
-    const prevIdx = history[history.length - 1];
-    setHistory(prev => prev.slice(0, -1));
-    setCurrentIndex(prevIdx);
-    setDragOffset({ x: 0, y: 0 });
-    setSwipeDirection(null);
-  };
-
   if (!jobs || jobs.length === 0 || currentIndex >= jobs.length) {
     return (
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-8 sm:p-12 text-center max-w-lg mx-auto shadow-2xl">
-        <div className="w-16 h-16 rounded-full bg-blue-500/10 border border-blue-500/30 text-blue-400 flex items-center justify-center mx-auto mb-4">
-          <Sparkles className="w-8 h-8" />
+      <div className="mx-auto max-w-lg rounded-lg border border-line bg-surface p-8 text-center shadow-card">
+        <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-md border border-line bg-surface-subtle text-ink-muted">
+          <Layers className="h-5 w-5" />
         </div>
-        <h3 className="text-xl font-bold text-white mb-2">You're All Caught Up!</h3>
-        <p className="text-slate-400 text-xs sm:text-sm mb-6 leading-relaxed">
-          You have reviewed all available matching opportunities from India and global tech streams. Click below to review the stack again or discover fresh opportunities.
+        <h3 className="text-base font-semibold text-ink">Queue Complete</h3>
+        <p className="mt-1 text-xs text-ink-secondary">
+          You have triaged all matching opportunities in this stack.
         </p>
-        <div className="flex gap-3 justify-center">
+        <div className="mt-5 flex items-center justify-center gap-2">
           {history.length > 0 && (
-            <button
-              onClick={triggerUndo}
-              className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-2 transition"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>Undo Last Swipe</span>
-            </button>
+            <Button variant="outline" size="sm" onClick={triggerUndo}>
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Undo Last</span>
+            </Button>
           )}
-          <button
-            onClick={() => setCurrentIndex(0)}
-            className="py-2.5 px-5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-lg shadow-blue-600/30 transition"
-          >
+          <Button variant="primary" size="sm" onClick={() => setCurrentIndex(0)}>
             Review Stack Again
-          </button>
+          </Button>
         </div>
       </div>
     );
   }
 
-  const matchScore = currentJob.match_score ?? (currentJob.matches && currentJob.matches[0]?.overall_score) ?? 85;
-  const matchCategory = currentJob.match_category ?? (currentJob.matches && currentJob.matches[0]?.category) ?? 'Strong Match';
-  const logoUrl = currentJob.company_logo || (currentJob.raw_metadata && currentJob.raw_metadata.company_logo);
+  const matchScore =
+    currentJob.match_score ??
+    (currentJob.matches && currentJob.matches[0]?.overall_score) ??
+    85;
+  const matchCategory =
+    currentJob.match_category ??
+    (currentJob.matches && currentJob.matches[0]?.category) ??
+    'Strong Match';
+  const skills: string[] = Array.isArray(currentJob.required_skills)
+    ? currentJob.required_skills
+    : Array.isArray(currentJob.skills)
+    ? currentJob.skills
+    : [];
 
-  const rotationDeg = dragOffset.x * 0.08;
+  const rotationDeg = dragOffset.x * 0.05;
 
   return (
-    <div className="max-w-md mx-auto relative select-none">
-      {/* Top Stack Counter & Undo */}
-      <div className="flex items-center justify-between px-2 mb-3 text-xs text-slate-400">
-        <div className="flex items-center gap-1.5 font-semibold text-slate-300">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          <span>Tinder Job Swiper</span>
-          <span className="text-slate-500">&bull; {currentIndex + 1} of {jobs.length}</span>
+    <div className="mx-auto max-w-lg select-none">
+      {/* Top Bar */}
+      <div className="mb-3 flex items-center justify-between text-xs text-ink-muted">
+        <div className="flex items-center gap-2">
+          <span className="font-medium text-ink">Rapid Triage</span>
+          <span className="font-mono tabular-nums">
+            {currentIndex + 1} / {jobs.length}
+          </span>
         </div>
-        {history.length > 0 && (
-          <button
-            onClick={triggerUndo}
-            className="text-slate-400 hover:text-white flex items-center gap-1 text-[11px] bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700 transition"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Rewind</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          <span className="hidden sm:inline font-mono text-[11px]">
+            ← Skip · → Prepare · ↑ Priority
+          </span>
+          {history.length > 0 && (
+            <Button variant="outline" size="xs" onClick={triggerUndo}>
+              <RotateCcw className="h-3 w-3" />
+              <span>Undo</span>
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* Card Stack Wrapper */}
-      <div className="relative h-[530px] sm:h-[550px] w-full">
-        {/* Underneath Next Card (Stack Effect) */}
+      {/* Card Stack */}
+      <div className="relative h-[440px] w-full">
         {nextJob && (
-          <div className="absolute inset-0 bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl scale-[0.96] translate-y-3 opacity-60 pointer-events-none transition-all duration-200">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-12 h-12 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-400 font-bold text-lg">
-                {nextJob.company_name?.charAt(0) || 'C'}
-              </div>
-              <div className="flex-1 min-w-0">
-                <h4 className="text-white font-bold truncate text-base">{nextJob.title}</h4>
-                <p className="text-slate-400 text-xs truncate">{nextJob.company_name}</p>
-              </div>
+          <div className="pointer-events-none absolute inset-0 translate-y-2 scale-[0.98] rounded-lg border border-line bg-surface-subtle p-5 opacity-70">
+            <div className="text-sm font-semibold text-ink-secondary truncate">
+              {nextJob.title}
+            </div>
+            <div className="mt-1 text-xs text-ink-muted truncate">
+              {nextJob.company_name}
             </div>
           </div>
         )}
 
-        {/* Current Active Swiping Card */}
         <div
           ref={cardRef}
           onMouseDown={handleTouchStart}
           onMouseMove={handleTouchMove}
           onMouseUp={handleTouchEnd}
+          onMouseLeave={() => isDragging && handleTouchEnd()}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
           style={{
             transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${rotationDeg}deg)`,
-            transition: isDragging ? 'none' : 'transform 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275)'
+            transition: isDragging
+              ? 'none'
+              : 'transform 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
           }}
-          className="absolute inset-0 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-slate-800 rounded-3xl shadow-2xl p-5 sm:p-6 flex flex-col justify-between cursor-grab active:cursor-grabbing overflow-hidden"
+          className="absolute inset-0 flex cursor-grab flex-col justify-between overflow-hidden rounded-lg border border-line-strong bg-surface p-6 shadow-card-hover active:cursor-grabbing"
         >
-          {/* Overlay Swipe Badges */}
+          {/* Swipe Stamps */}
           {swipeDirection === 'right' && (
-            <div className="absolute top-8 left-8 z-30 border-4 border-emerald-500 text-emerald-400 font-black text-2xl px-4 py-1.5 rounded-2xl transform -rotate-12 bg-emerald-950/80 backdrop-blur-md uppercase tracking-wider animate-in zoom-in-75 duration-100">
-              APPLY 💚
+            <div className="pointer-events-none absolute left-5 top-5 z-20 rounded border-2 border-emerald-600 bg-emerald-50 px-3 py-1 font-mono text-xs font-semibold uppercase tracking-wider text-emerald-700">
+              Prepare Application
             </div>
           )}
           {swipeDirection === 'left' && (
-            <div className="absolute top-8 right-8 z-30 border-4 border-rose-500 text-rose-400 font-black text-2xl px-4 py-1.5 rounded-2xl transform rotate-12 bg-rose-950/80 backdrop-blur-md uppercase tracking-wider animate-in zoom-in-75 duration-100">
-              PASS ❌
+            <div className="pointer-events-none absolute right-5 top-5 z-20 rounded border-2 border-rose-600 bg-rose-50 px-3 py-1 font-mono text-xs font-semibold uppercase tracking-wider text-rose-700">
+              Skip
             </div>
           )}
           {swipeDirection === 'up' && (
-            <div className="absolute top-8 left-1/2 -translate-x-1/2 z-30 border-4 border-cyan-400 text-cyan-300 font-black text-2xl px-4 py-1.5 rounded-2xl bg-cyan-950/80 backdrop-blur-md uppercase tracking-wider animate-in zoom-in-75 duration-100">
-              SUPER LIKE ⚡
+            <div className="pointer-events-none absolute left-1/2 top-5 z-20 -translate-x-1/2 rounded border-2 border-brand-600 bg-brand-50 px-3 py-1 font-mono text-xs font-semibold uppercase tracking-wider text-brand-700">
+              Priority Apply
             </div>
           )}
 
-          {/* Card Top: Company Brand & Match Score */}
-          <div>
-            <div className="flex items-start justify-between gap-3 mb-4">
+          {/* Header */}
+          <div className="space-y-4">
+            <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                {logoUrl ? (
-                  <img
-                    src={logoUrl}
-                    alt={currentJob.company_name}
-                    onError={(e) => { (e.target as any).style.display = 'none'; }}
-                    className="w-14 h-14 rounded-2xl object-cover bg-white p-1 border border-slate-700 shadow-md flex-shrink-0"
-                  />
-                ) : (
-                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 border border-blue-500/30 flex items-center justify-center text-white font-extrabold text-xl shadow-lg flex-shrink-0">
-                    {currentJob.company_name?.charAt(0) || 'C'}
-                  </div>
-                )}
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-line bg-surface-subtle font-mono text-sm font-semibold text-ink">
+                  {(currentJob.company_name || 'C').charAt(0).toUpperCase()}
+                </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <h3 className="text-white font-extrabold text-base sm:text-lg leading-tight truncate">
-                      {currentJob.company_name}
-                    </h3>
-                    <CheckCircle2 className="w-4 h-4 text-blue-400 flex-shrink-0" />
-                  </div>
-                  <div className="flex items-center gap-1 text-slate-400 text-xs mt-0.5">
-                    <Globe className="w-3 h-3 text-slate-500 flex-shrink-0" />
-                    <span className="truncate">{currentJob.source || 'Direct ATS'}</span>
+                  <h3 className="truncate text-base font-semibold text-ink">
+                    {currentJob.title}
+                  </h3>
+                  <div className="flex items-center gap-1.5 text-xs text-ink-secondary">
+                    <Building2 className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                    <span className="truncate">{currentJob.company_name}</span>
                   </div>
                 </div>
               </div>
-
-              {/* Match Score Badge */}
-              <div className="flex flex-col items-end flex-shrink-0">
-                <div className="px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-extrabold flex items-center gap-1.5 shadow-sm">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{matchScore}% Match</span>
-                </div>
-                <span className="text-[10px] text-slate-400 font-medium mt-0.5">{matchCategory}</span>
-              </div>
+              <Badge
+                variant={matchScore >= 85 ? 'success' : matchScore >= 70 ? 'brand' : 'warning'}
+                className="font-mono tabular-nums shrink-0"
+              >
+                {Math.round(matchScore)}% · {matchCategory}
+              </Badge>
             </div>
 
-            {/* Position Title */}
-            <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight mb-3">
-              {currentJob.title}
-            </h2>
-
-            {/* Location, Salary & Work Type Chips */}
-            <div className="grid grid-cols-2 gap-2 text-xs mb-3.5">
-              <div className="flex items-center gap-1.5 p-2 rounded-xl bg-slate-800/80 border border-slate-700/60 text-slate-300">
-                <MapPin className="w-3.5 h-3.5 text-blue-400 flex-shrink-0" />
-                <span className="truncate">{currentJob.location || 'Mumbai / Remote'}</span>
+            {/* Metadata Grid */}
+            <div className="grid grid-cols-2 gap-2 rounded-md border border-line bg-surface-subtle/60 p-3 text-xs">
+              <div className="flex items-center gap-1.5 text-ink-secondary">
+                <MapPin className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                <span className="truncate">{currentJob.location || 'India / Remote'}</span>
               </div>
-              <div className="flex items-center gap-1.5 p-2 rounded-xl bg-slate-800/80 border border-slate-700/60 text-slate-300">
-                <Briefcase className="w-3.5 h-3.5 text-indigo-400 flex-shrink-0" />
-                <span className="truncate capitalize">{currentJob.work_type || 'Full-Time'} &bull; {currentJob.experience_min ? `${currentJob.experience_min}+ yrs` : 'Entry'}</span>
+              <div className="flex items-center gap-1.5 text-ink-secondary">
+                <Briefcase className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                <span className="truncate capitalize">
+                  {currentJob.work_mode || currentJob.employment_type || 'Full-time'}
+                </span>
               </div>
-              <div className="col-span-2 flex items-center gap-1.5 p-2 rounded-xl bg-emerald-950/40 border border-emerald-800/50 text-emerald-300">
-                <IndianRupee className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
-                <span className="font-semibold truncate">
-                  {currentJob.salary_display_inr || (currentJob.salary_min ? `₹${(currentJob.salary_min * 85.5).toLocaleString('en-IN', { maximumFractionDigits: 0 })} / yr` : 'Competitive / Standard Compensation')}
+              <div className="flex items-center gap-1.5 text-ink-secondary">
+                <IndianRupee className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                <span className="truncate font-mono tabular-nums">
+                  {currentJob.salary_display || 'Not disclosed'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-ink-secondary">
+                <Globe className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                <span className="truncate capitalize">
+                  {currentJob.source_platform || 'Direct'}
                 </span>
               </div>
             </div>
 
-            {/* Skills Tags */}
-            <div className="mb-3">
-              <div className="flex flex-wrap gap-1.5 max-h-16 overflow-hidden">
-                {(currentJob.required_skills || ['AWS', 'DevOps', 'Linux', 'Docker', 'CI/CD']).slice(0, 6).map((skill: string, i: number) => (
-                  <span
-                    key={i}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-medium"
-                  >
+            {/* Description excerpt */}
+            <p className="line-clamp-4 text-xs leading-relaxed text-ink-secondary">
+              {currentJob.description ||
+                'Click Details to inspect the full role requirements, AI compatibility breakdown, and recruiter signals.'}
+            </p>
+
+            {/* Skills */}
+            {skills.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {skills.slice(0, 6).map((skill, idx) => (
+                  <Badge key={idx} variant="outline">
                     {skill}
-                  </span>
+                  </Badge>
                 ))}
               </div>
-            </div>
-
-            {/* Description Snippet / Expand Toggle */}
-            <div className="bg-slate-950/60 border border-slate-800/80 rounded-2xl p-3 text-xs text-slate-300">
-              <div className="line-clamp-3 leading-relaxed text-slate-300">
-                {currentJob.description_cleaned || currentJob.description_raw || "Exciting engineering role requiring hands-on experience in cloud infrastructure, automation, and modern deployment pipelines."}
-              </div>
-              <button
-                type="button"
-                onClick={() => onViewDetails(currentJob)}
-                className="mt-2 text-blue-400 hover:text-blue-300 font-semibold text-[11px] flex items-center gap-1"
-              >
-                <Info className="w-3 h-3" />
-                <span>Read Full Job Description & Qualifications &rarr;</span>
-              </button>
-            </div>
+            )}
           </div>
 
-          {/* Action Bar: Left Swipe (Reject), Super Like, Right Swipe (Apply) */}
-          <div className="pt-4 border-t border-slate-800/80 flex items-center justify-around gap-3">
-            {/* Pass / Reject */}
+          {/* Footer link */}
+          <div className="flex items-center justify-between border-t border-line pt-3 text-xs">
             <button
               type="button"
-              onClick={triggerLeftSwipe}
-              aria-label="Reject job"
-              className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-slate-800 hover:bg-rose-950 border border-slate-700 hover:border-rose-500/80 text-slate-400 hover:text-rose-400 flex items-center justify-center shadow-lg transition-all active:scale-90"
-            >
-              <X className="w-6 h-6 stroke-[2.5]" />
-            </button>
-
-            {/* Super Like */}
-            <button
-              type="button"
-              onClick={triggerSuperLike}
-              aria-label="Super like and instant apply"
-              className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-slate-800 hover:bg-cyan-950 border border-slate-700 hover:border-cyan-500/80 text-slate-400 hover:text-cyan-400 flex items-center justify-center shadow-lg transition-all active:scale-90"
-            >
-              <Zap className="w-5 h-5 fill-current" />
-            </button>
-
-            {/* View Modal */}
-            <button
-              type="button"
+              onMouseDown={(e) => e.stopPropagation()}
               onClick={() => onViewDetails(currentJob)}
-              aria-label="Job details"
-              className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-slate-800 hover:bg-blue-950 border border-slate-700 hover:border-blue-500/80 text-slate-400 hover:text-blue-400 flex items-center justify-center shadow-lg transition-all active:scale-90"
+              className="inline-flex items-center gap-1 font-medium text-brand-600 hover:underline"
             >
-              <Info className="w-5 h-5" />
+              <Info className="h-3.5 w-3.5" />
+              <span>Inspect Full Details</span>
             </button>
-
-            {/* Apply / Right Swipe */}
-            <button
-              type="button"
-              onClick={triggerRightSwipe}
-              aria-label="Apply to job"
-              className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-slate-800 hover:bg-emerald-950 border border-slate-700 hover:border-emerald-500/80 text-slate-400 hover:text-emerald-400 flex items-center justify-center shadow-lg transition-all active:scale-90"
-            >
-              <Heart className="w-6 h-6 fill-current stroke-[2.5]" />
-            </button>
+            {currentJob.application_url && (
+              <a
+                href={currentJob.application_url}
+                target="_blank"
+                rel="noreferrer"
+                onMouseDown={(e) => e.stopPropagation()}
+                className="inline-flex items-center gap-1 text-ink-muted hover:text-ink"
+              >
+                <span>Source</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Swipe Navigation Hints for Mobile/Desktop */}
-      <div className="mt-3 text-center text-[11px] text-slate-500 flex items-center justify-center gap-4">
-        <span>👈 Swipe Left to Pass</span>
-        <span>&bull;</span>
-        <span>Swipe Right to Apply 👉</span>
+      {/* Action Controls */}
+      <div className="mt-4 flex items-center justify-center gap-3">
+        <Button
+          variant="outline"
+          size="md"
+          onClick={triggerLeftSwipe}
+          className="flex-1 text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+        >
+          <X className="h-4 w-4" />
+          <span>Skip</span>
+        </Button>
+        <Button
+          variant="secondary"
+          size="md"
+          onClick={triggerSuperLike}
+          className="flex-1"
+        >
+          <Zap className="h-4 w-4 text-brand-600" />
+          <span>Priority</span>
+        </Button>
+        <Button
+          variant="primary"
+          size="md"
+          onClick={triggerRightSwipe}
+          className="flex-1"
+        >
+          <Check className="h-4 w-4" />
+          <span>Prepare</span>
+        </Button>
       </div>
     </div>
   );

@@ -1,15 +1,23 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Sparkles, Filter, RotateCw, CheckCircle2 } from 'lucide-react';
+import { Sparkles, RotateCw } from 'lucide-react';
+import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import JobCard from '@/components/JobCard';
 import {
   JobDetailModal,
   ApplicationModal,
   RecruiterOutreachModal,
-  ResumeModal
+  ResumeModal,
 } from '@/components/Modals';
+import {
+  PageContainer,
+  PageHeader,
+  Button,
+  EmptyState,
+  Skeleton,
+} from '@/components/ui';
 
 export default function RecommendedPage() {
   const [matches, setMatches] = useState<any[]>([]);
@@ -18,7 +26,6 @@ export default function RecommendedPage() {
   const [category, setCategory] = useState('');
   const [evaluating, setEvaluating] = useState(false);
 
-  // Modals state
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [selectedJob, setSelectedJob] = useState<any>(null);
   const [selectedApp, setSelectedApp] = useState<any>(null);
@@ -45,15 +52,18 @@ export default function RecommendedPage() {
   const handleEvaluateAll = async () => {
     try {
       setEvaluating(true);
-      const res = await api.evaluateJob(''); // triggers evaluate-all in backend
       const evalRes = await fetch('/api/v1/matches/evaluate-all', {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('token') || ''}` }
-      }).then(r => r.json());
-      alert(`AI Match Evaluation complete across ${evalRes.evaluated_count} active jobs!`);
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('token') || ''}`,
+        },
+      }).then((r) => r.json());
+      toast.success(
+        `Evaluated ${evalRes.evaluated_count ?? 0} active jobs against your profile`
+      );
       loadMatches();
     } catch (e: any) {
-      alert(`Evaluation error: ${e.message}`);
+      toast.error('Evaluation failed', { description: e.message });
     } finally {
       setEvaluating(false);
     }
@@ -65,12 +75,14 @@ export default function RecommendedPage() {
       setActiveModal('job_detail');
     } else if (action === 'optimize' || action === 'cover_letter') {
       try {
+        setSelectedResume(null);
+        setActiveModal('resume');
         const resumeRes = await api.optimizeResume(job.id);
         setSelectedResume(resumeRes);
-        setActiveModal('resume');
         loadMatches();
       } catch (e: any) {
-        alert(e.message);
+        toast.error('Resume tailoring failed', { description: e.message });
+        setActiveModal(null);
       }
     } else if (action === 'prepare') {
       try {
@@ -79,7 +91,7 @@ export default function RecommendedPage() {
         setActiveModal('application');
         loadMatches();
       } catch (e: any) {
-        alert(e.message);
+        toast.error('Could not prepare application', { description: e.message });
       }
     } else if (action === 'find_recruiter' || action === 'contact') {
       try {
@@ -88,74 +100,105 @@ export default function RecommendedPage() {
           setSelectedRecruiter(recs[0]);
           setActiveModal('outreach');
         } else {
-          alert('No recruiter contacts discovered for this specific posting yet.');
+          toast.info('No recruiters found for this posting yet.');
         }
       } catch (e: any) {
-        alert(e.message);
+        toast.error('Recruiter lookup failed', { description: e.message });
       }
     }
   };
 
   return (
-    <div className="p-4 sm:p-6 md:p-8 space-y-6 max-w-7xl mx-auto w-full">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-            <Sparkles className="w-5 sm:w-6 h-5 sm:h-6 text-amber-500" />
-            <span>AI Job Compatibility Matching Engine</span>
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Semantic compatibility scoring (0–100) evaluating technical skills, AWS, Linux, containerization, and transferable domain experience.
-          </p>
+    <PageContainer>
+      <PageHeader
+        eyebrow="Compatibility Matrix"
+        title="Recommended Matches"
+        description="Semantic 0–100 compatibility scoring across technical stack, cloud infrastructure, and seniority fit."
+        actions={
+          <>
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={loadMatches}
+              aria-label="Refresh matches"
+            >
+              <RotateCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleEvaluateAll}
+              disabled={evaluating}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{evaluating ? 'Scoring Jobs…' : 'Evaluate All Active Jobs'}</span>
+            </Button>
+          </>
+        }
+      />
+
+      {/* Category Filter */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap gap-1 rounded-md border border-line bg-surface-subtle p-1">
+          {[
+            { id: '', label: 'All Tiers' },
+            { id: 'Excellent', label: 'Excellent (90–100)' },
+            { id: 'Strong', label: 'Strong (75–89)' },
+            { id: 'Potential', label: 'Potential (60–74)' },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setCategory(item.id)}
+              className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
+                category === item.id
+                  ? 'bg-surface text-ink shadow-card'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
-
-        <button
-          onClick={handleEvaluateAll}
-          disabled={evaluating}
-          className="w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-700 transition flex items-center gap-2 shadow-sm disabled:opacity-50"
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>{evaluating ? 'Analyzing Matrix...' : 'Evaluate All Active Jobs'}</span>
-        </button>
+        <span className="font-mono text-xs text-ink-muted tabular-nums">
+          {matches.length} of {total} scored
+        </span>
       </div>
 
-      {/* Category Filter Pills */}
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        {[
-          { id: '', label: 'All Opportunities' },
-          { id: 'Excellent', label: 'Excellent Match (90-100)' },
-          { id: 'Strong', label: 'Strong Match (75-89)' },
-          { id: 'Potential', label: 'Potential Match (60-74)' },
-        ].map((pill) => (
-          <button
-            key={pill.id}
-            onClick={() => setCategory(pill.id)}
-            className={`px-3 py-1.5 rounded-xl font-semibold transition ${
-              category === pill.id
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            {pill.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Matches Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {matches.map((matchItem) => (
-          <div key={matchItem.id}>
+      {loading && matches.length === 0 ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-36 w-full" />
+          ))}
+        </div>
+      ) : matches.length === 0 ? (
+        <EmptyState
+          icon={<Sparkles className="h-5 w-5" />}
+          title="No scored matches in this tier"
+          description="Click Evaluate All Active Jobs to score discovered opportunities against your profile."
+          action={
+            <Button variant="primary" size="sm" onClick={handleEvaluateAll}>
+              Evaluate All Active Jobs
+            </Button>
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {matches.map((matchItem) => (
             <JobCard
+              key={matchItem.id}
               job={matchItem.job}
               matchScore={matchItem.overall_score}
               matchCategory={matchItem.category}
+              onViewJob={(j) => handleAction('view', j)}
+              onOptimizeResume={(j) => handleAction('optimize', j)}
+              onPrepareApplication={(j) => handleAction('prepare', j)}
+              onFindRecruiter={(j) => handleAction('find_recruiter', j)}
             />
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
 
-      {/* Modals */}
       {activeModal === 'job_detail' && (
         <JobDetailModal
           job={selectedJob}
@@ -183,6 +226,6 @@ export default function RecommendedPage() {
           onClose={() => setActiveModal(null)}
         />
       )}
-    </div>
+    </PageContainer>
   );
 }

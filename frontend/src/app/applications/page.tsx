@@ -1,9 +1,20 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Send, CheckCircle2, AlertTriangle, ShieldCheck, Clock, ExternalLink, Calendar } from 'lucide-react';
+import { Send, ExternalLink, AlertTriangle, RotateCw } from 'lucide-react';
+import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { ApplicationModal } from '@/components/Modals';
+import {
+  PageContainer,
+  PageHeader,
+  Card,
+  Badge,
+  Button,
+  Select,
+  EmptyState,
+  Skeleton,
+} from '@/components/ui';
 
 export default function ApplicationsPage() {
   const [apps, setApps] = useState<any[]>([]);
@@ -30,156 +41,183 @@ export default function ApplicationsPage() {
   const handleApprove = async (appId: string) => {
     try {
       await api.approveApplication(appId);
-      alert('Application approved and marked as Applied!');
+      toast.success('Application approved and marked as Applied');
       loadApps();
     } catch (e: any) {
-      alert(e.message);
+      toast.error('Approval failed', { description: e.message });
     }
   };
 
   const handleStatusChange = async (appId: string, newStatus: string) => {
     try {
       await api.takeApplicationAction(appId, 'set_status', newStatus);
+      toast.success(`Stage updated to ${newStatus.replace(/_/g, ' ')}`);
       loadApps();
     } catch (e: any) {
-      alert(e.message);
+      toast.error('Update failed', { description: e.message });
     }
   };
 
   return (
-    <div className="p-4 sm:p-6 md:p-8 space-y-6 max-w-7xl mx-auto w-full">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-            <Send className="w-5 sm:w-6 h-5 sm:h-6 text-emerald-600" />
-            <span>Job Application Management & Pipeline</span>
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Assisted and Auto Apply workflows with Playwright browser form-filling and strict human review checkpoints.
-          </p>
-        </div>
-
-        <div className="flex gap-2 w-full sm:w-auto">
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="w-full sm:w-auto p-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 shadow-sm"
-          >
-            <option value="">All Pipeline Stages</option>
-            <option value="Ready_For_Approval">Ready for Approval</option>
-            <option value="Applied">Applied</option>
-            <option value="Recruiter_Contacted">Recruiter Contacted</option>
-            <option value="Interview">Interview</option>
-            <option value="Offer">Offer</option>
-            <option value="Rejected">Rejected</option>
-          </select>
-        </div>
-      </div>
-
-      {/* Applications Table / Cards */}
-      <div className="space-y-3">
-        {apps.length === 0 ? (
-          <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 text-center text-xs text-slate-500">
-            No applications found in this stage. Opportunities shortlisted from recommendations will appear here.
-          </div>
-        ) : (
-          apps.map((app) => (
-            <div
-              key={app.id}
-              className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-sm hover:shadow-md transition flex flex-col md:flex-row md:items-center justify-between gap-4"
+    <PageContainer>
+      <PageHeader
+        eyebrow="Pipeline"
+        title="Applications"
+        description="Track prepared and submitted applications with human-in-the-loop review gates."
+        actions={
+          <>
+            <Select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+              aria-label="Filter pipeline stage"
+              className="w-48"
             >
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-bold text-sm text-slate-900">{app.job?.title}</h3>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                    app.approval_status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                  }`}>
-                    {app.approval_status}
-                  </span>
-                  {app.form_questions_answers?.some((qa: any) => qa.is_unanswered_alert) && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 animate-pulse">
-                      ⚠️ Needs Answer
+              <option value="">All Pipeline Stages</option>
+              <option value="Ready_For_Approval">Ready for Approval</option>
+              <option value="Applied">Applied</option>
+              <option value="Recruiter_Contacted">Recruiter Contacted</option>
+              <option value="Interview">Interview</option>
+              <option value="Offer">Offer</option>
+              <option value="Rejected">Rejected</option>
+            </Select>
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={loadApps}
+              title="Refresh applications"
+              aria-label="Refresh applications"
+            >
+              <RotateCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </Button>
+          </>
+        }
+      />
+
+      {loading && apps.length === 0 ? (
+        <div className="space-y-3">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-24 w-full" />
+          ))}
+        </div>
+      ) : apps.length === 0 ? (
+        <EmptyState
+          icon={<Send className="h-5 w-5" />}
+          title="No applications in this stage"
+          description="Opportunities prepared from the Job Stream or Recommended Matches will appear here."
+        />
+      ) : (
+        <Card className="divide-y divide-line overflow-hidden">
+          {apps.map((app) => {
+            const hasUnanswered = app.form_questions_answers?.some(
+              (qa: any) => qa.is_unanswered_alert
+            );
+            return (
+              <div
+                key={app.id}
+                className="flex flex-col gap-4 p-4 transition-colors hover:bg-surface-subtle/40 md:flex-row md:items-center md:justify-between"
+              >
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold text-ink">
+                      {app.job?.title}
+                    </h3>
+                    <Badge
+                      variant={
+                        app.approval_status === 'approved' ? 'success' : 'warning'
+                      }
+                    >
+                      {app.approval_status}
+                    </Badge>
+                    {hasUnanswered && (
+                      <Badge variant="danger">
+                        <AlertTriangle className="h-3 w-3" />
+                        Needs Answer
+                      </Badge>
+                    )}
+                    <Badge variant="neutral" className="uppercase font-mono text-[10px]">
+                      {app.mode}
+                    </Badge>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-secondary">
+                    <span className="font-medium text-ink">
+                      {app.job?.company_name}
                     </span>
+                    {app.job?.location && (
+                      <>
+                        <span>·</span>
+                        <span>{app.job.location}</span>
+                      </>
+                    )}
+                    {app.portal_type && (
+                      <>
+                        <span>·</span>
+                        <span className="capitalize text-brand-600">
+                          {app.portal_type}
+                        </span>
+                      </>
+                    )}
+                    {app.job?.application_url && (
+                      <>
+                        <span>·</span>
+                        <a
+                          href={app.job.application_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-emerald-700 hover:underline"
+                        >
+                          <span>Career Page</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </>
+                    )}
+                  </div>
+
+                  {app.notes && (
+                    <p className="text-xs italic text-ink-muted">{app.notes}</p>
                   )}
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 uppercase">
-                    {app.mode} Mode
-                  </span>
                 </div>
-                <div className="text-xs text-slate-600 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                  <span className="font-semibold text-slate-800">{app.job?.company_name}</span>
-                  <span>&bull;</span>
-                  <span>{app.job?.location}</span>
-                  <span>&bull;</span>
-                  <span className="capitalize text-blue-600 font-medium">Portal: {app.portal_type}</span>
-                  {app.job?.application_url && (
-                    <>
-                      <span>&bull;</span>
-                      <a
-                        href={app.job.application_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200 font-bold transition"
-                      >
-                        <span>Verified Career Page</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Select
+                    value={app.status}
+                    onChange={(e) => handleStatusChange(app.id, e.target.value)}
+                    aria-label="Change pipeline stage"
+                    className="h-8 text-xs"
+                  >
+                    <option value="Shortlisted">Shortlisted</option>
+                    <option value="Resume_Customized">Resume Customized</option>
+                    <option value="Ready_For_Approval">Ready for Approval</option>
+                    <option value="Applied">Applied</option>
+                    <option value="Recruiter_Contacted">Recruiter Contacted</option>
+                    <option value="Interview">Interview</option>
+                    <option value="Offer">Offer</option>
+                    <option value="Rejected">Rejected</option>
+                  </Select>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setSelectedApp(app)}
+                  >
+                    Review Q&amp;A
+                  </Button>
+
+                  {app.approval_status === 'pending_review' && (
+                    <Button
+                      variant="success"
+                      size="sm"
+                      onClick={() => handleApprove(app.id)}
+                    >
+                      Authorize Submit
+                    </Button>
                   )}
                 </div>
-                {app.notes && (
-                  <p className="text-[11px] text-slate-500 italic mt-1">{app.notes}</p>
-                )}
               </div>
-
-              {/* Status & Actions */}
-              <div className="flex flex-wrap items-center gap-2">
-                {app.job?.application_url && (
-                  <a
-                    href={app.job.application_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-bold hover:bg-emerald-100 flex items-center gap-1 transition shadow-sm"
-                  >
-                    <span>Career Page</span>
-                    <ExternalLink className="w-3 h-3 text-emerald-600" />
-                  </a>
-                )}
-                <select
-                  value={app.status}
-                  onChange={(e) => handleStatusChange(app.id, e.target.value)}
-                  className="p-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
-                >
-                  <option value="Shortlisted">Shortlisted</option>
-                  <option value="Resume_Customized">Resume Customized</option>
-                  <option value="Ready_For_Approval">Ready for Approval</option>
-                  <option value="Applied">Applied</option>
-                  <option value="Recruiter_Contacted">Recruiter Contacted</option>
-                  <option value="Interview">Interview</option>
-                  <option value="Offer">Offer</option>
-                  <option value="Rejected">Rejected</option>
-                </select>
-
-                <button
-                  onClick={() => setSelectedApp(app)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  View Details & Q&A
-                </button>
-
-                {app.approval_status === 'pending_review' && (
-                  <button
-                    onClick={() => handleApprove(app.id)}
-                    className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 shadow-sm"
-                  >
-                    Authorize Submit
-                  </button>
-                )}
-              </div>
-            </div>
-          ))
-        )}
-      </div>
+            );
+          })}
+        </Card>
+      )}
 
       {selectedApp && (
         <ApplicationModal
@@ -188,6 +226,6 @@ export default function ApplicationsPage() {
           onRefresh={loadApps}
         />
       )}
-    </div>
+    </PageContainer>
   );
 }

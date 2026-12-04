@@ -8,20 +8,41 @@ import {
   ExternalLink,
   Search,
   Rocket,
-  Sparkles,
   CheckCircle2,
-  AlertCircle,
   FileText,
   Send,
-  X,
   Eye,
   Building2,
   TrendingUp,
   ShieldCheck,
-  RotateCw
+  RotateCw,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { RecruiterOutreachModal } from '@/components/Modals';
+import {
+  PageContainer,
+  PageHeader,
+  Card,
+  Badge,
+  Button,
+  Input,
+  Textarea,
+  Label,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  TabsContent,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogBody,
+  DialogFooter,
+  EmptyState,
+  Skeleton,
+} from '@/components/ui';
 
 export default function RecruitersPage() {
   const [tab, setTab] = useState<'founders' | 'recruiters'>('founders');
@@ -75,10 +96,12 @@ export default function RecruitersPage() {
     try {
       setHarvesting(true);
       const res = await api.harvestStartupFounders();
-      alert(`Backdoor Discovery Complete: ${res.message || 'Harvested fresh startup founders!'}`);
+      toast.success('Founder discovery complete', {
+        description: res.message || 'Harvested fresh startup founder signals.',
+      });
       loadFounders();
     } catch (e: any) {
-      alert(`Harvest error: ${e.message}`);
+      toast.error('Harvest failed', { description: e.message });
     } finally {
       setHarvesting(false);
     }
@@ -86,7 +109,9 @@ export default function RecruitersPage() {
 
   const openFounderModal = (f: any) => {
     setSelectedFounder(f);
-    setCustomSubject(f.subject || `Regarding ${f.company_name} Infrastructure - Harsh Singh`);
+    setCustomSubject(
+      f.subject || `Regarding ${f.company_name} Infrastructure - Harsh Singh`
+    );
     setCustomBody(f.body || '');
     setDispatchSuccess(null);
   };
@@ -98,15 +123,19 @@ export default function RecruitersPage() {
       setDispatching(true);
       const res = await api.dispatchFounderEmail(selectedFounder.id, {
         subject: customSubject,
-        body: customBody
+        body: customBody,
       });
-      setDispatchSuccess(res.message || `Outreach email with 1-page ATS resume successfully dispatched to ${selectedFounder.founder_name}!`);
+      const msg =
+        res.message ||
+        `Email with 1-page ATS resume dispatched to ${selectedFounder.founder_name}.`;
+      setDispatchSuccess(msg);
+      toast.success('Founder email dispatched', { description: msg });
       setTimeout(() => {
         setSelectedFounder(null);
         loadFounders();
-      }, 2000);
+      }, 1200);
     } catch (e: any) {
-      alert(`SMTP Dispatch Failed: ${e.message}`);
+      toast.error('SMTP dispatch failed', { description: e.message });
     } finally {
       setDispatching(false);
     }
@@ -114,9 +143,12 @@ export default function RecruitersPage() {
 
   const handlePreviewResume = async (f: any) => {
     try {
-      await api.downloadFounderResume(f.id, `Harsh_Singh_${f.company_name.replace(/[^a-zA-Z0-9]+/g, '_')}_Resume.pdf`);
+      await api.downloadFounderResume(
+        f.id,
+        `Harsh_Singh_${f.company_name.replace(/[^a-zA-Z0-9]+/g, '_')}_Resume.pdf`
+      );
     } catch (e: any) {
-      alert(`Failed to preview resume: ${e.message}`);
+      toast.error('Failed to preview resume', { description: e.message });
     }
   };
 
@@ -126,386 +158,371 @@ export default function RecruitersPage() {
   };
 
   return (
-    <div className="p-4 sm:p-6 md:p-8 space-y-6 max-w-7xl mx-auto w-full">
-      {/* Top Banner / Hero */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-purple-950 p-6 rounded-2xl text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-5 border border-indigo-900/50">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-indigo-500/20 border border-indigo-400/30 rounded-xl">
-              <Rocket className="w-6 h-6 text-indigo-400" />
-            </div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-black tracking-tight flex items-center gap-2">
-                <span>Startup Founder Intelligence</span>
-                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 uppercase tracking-wider font-bold">
-                  Backdoor Mode
-                </span>
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl leading-relaxed">
-                Autonomous engine discovering early-stage funded startups (Seed & Series A/B). 
-                Bypasses generic HR catch-alls to find verified direct emails of Founders, CEOs & CTOs, 
-                drafts high-converting cold pitches, and dispatches via authenticated SMTP with tailored 1-page ATS resumes.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <button
-          onClick={handleHarvestFounders}
-          disabled={harvesting}
-          className="px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-2.5 shadow-lg shadow-indigo-600/30 active:scale-95 transition disabled:opacity-50 self-start md:self-auto flex-shrink-0"
-        >
-          <RotateCw className={`w-4 h-4 ${harvesting ? 'animate-spin' : ''}`} />
-          <span>{harvesting ? 'Harvesting Startup Signals...' : 'Harvest Startup Founders'}</span>
-        </button>
-      </div>
-
-      {/* Tabs */}
-      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-        <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-semibold">
-          <button
-            onClick={() => setTab('founders')}
-            className={`px-4 py-2 rounded-lg transition-all flex items-center gap-2 ${
-              tab === 'founders'
-                ? 'bg-white text-indigo-700 shadow-sm font-bold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+    <PageContainer>
+      <PageHeader
+        eyebrow="Direct Outreach · Backdoor Mode"
+        title="Founders & Recruiters"
+        description="Discover funded Seed and Series A/B founders with verified direct emails and dispatch tailored 1-page ATS pitches via SMTP."
+        actions={
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={handleHarvestFounders}
+            disabled={harvesting}
           >
-            <Rocket className="w-4 h-4 text-indigo-600" />
-            <span>Startup Founders ({founders.length})</span>
-          </button>
-          <button
-            onClick={() => setTab('recruiters')}
-            className={`px-4 py-2 rounded-lg transition-all flex items-center gap-2 ${
-              tab === 'recruiters'
-                ? 'bg-white text-purple-700 shadow-sm font-bold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Users className="w-4 h-4 text-purple-600" />
-            <span>Recruiter Intelligence ({recruiters.length})</span>
-          </button>
-        </div>
+            <RotateCw className={`h-3.5 w-3.5 ${harvesting ? 'animate-spin' : ''}`} />
+            <span>{harvesting ? 'Harvesting…' : 'Harvest Startup Founders'}</span>
+          </Button>
+        }
+      />
 
-        <div className="text-xs text-slate-500 font-medium hidden sm:block">
-          Candidate Profile: <strong className="text-slate-800">Harsh Singh (Linux & Cloud Infrastructure)</strong>
-        </div>
-      </div>
-
-      {/* TAB 1: FOUNDERS (BACKDOOR MODE) */}
-      {tab === 'founders' && (
-        <div className="space-y-4">
-          <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-3.5 flex items-center justify-between gap-3 text-xs text-indigo-900">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-indigo-600 flex-shrink-0" />
-              <span>
-                <strong>Backdoor Rule Active:</strong> All emails are addressed directly to the founder’s personal inbox. Resumes are formatted without random hashes (<code>Harsh_Singh_Company_Resume.pdf</code>).
+      <Tabs
+        value={tab}
+        onValueChange={(v) => setTab(v as 'founders' | 'recruiters')}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TabsList>
+            <TabsTrigger value="founders">
+              <Rocket className="h-3.5 w-3.5" />
+              <span>Startup Founders</span>
+              <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                ({founders.length})
               </span>
-            </div>
-            <span className="text-[11px] font-mono text-indigo-700 bg-white px-2 py-0.5 rounded border border-indigo-200 flex-shrink-0">
-              {founders.length} Active Signals
-            </span>
-          </div>
+            </TabsTrigger>
+            <TabsTrigger value="recruiters">
+              <Users className="h-3.5 w-3.5" />
+              <span>Recruiters</span>
+              <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                ({recruiters.length})
+              </span>
+            </TabsTrigger>
+          </TabsList>
 
+          <div className="hidden items-center gap-2 text-xs text-ink-muted sm:flex">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
+            <span>Direct inbox targeting · Clean PDF filenames (no hash suffix)</span>
+          </div>
+        </div>
+
+        {/* TAB 1: STARTUP FOUNDERS */}
+        <TabsContent value="founders" className="space-y-4">
           {foundersLoading ? (
-            <div className="p-12 text-center text-slate-500 bg-white rounded-2xl border border-slate-200 space-y-3">
-              <RotateCw className="w-6 h-6 animate-spin text-indigo-600 mx-auto" />
-              <p className="text-xs font-semibold">Scanning startup registries and founder signals...</p>
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <Skeleton key={i} className="h-56 w-full" />
+              ))}
             </div>
           ) : founders.length === 0 ? (
-            <div className="p-12 text-center bg-white rounded-2xl border border-slate-200 space-y-3">
-              <p className="text-xs text-slate-500">No startup founders discovered yet.</p>
-              <button
-                onClick={handleHarvestFounders}
-                className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                <Rocket className="w-4 h-4" />
-                <span>Harvest Startup Founders Now</span>
-              </button>
-            </div>
+            <EmptyState
+              icon={<Rocket className="h-5 w-5" />}
+              title="No startup founders discovered yet"
+              description="Harvest funded startup signals to generate direct founder pitches."
+              action={
+                <Button variant="primary" size="sm" onClick={handleHarvestFounders}>
+                  Harvest Startup Founders
+                </Button>
+              }
+            />
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               {founders.map((f) => {
                 const isSent = f.status === 'sent';
-
                 return (
-                  <div
+                  <Card
                     key={f.id}
-                    className="bg-white rounded-2xl border border-slate-200 hover:border-indigo-300 transition-all p-5 sm:p-6 space-y-4 shadow-sm hover:shadow-md flex flex-col justify-between"
+                    className="flex flex-col justify-between p-5 transition-all hover:border-line-strong hover:shadow-card-hover"
                   >
-                    <div>
-                      {/* Card Header: Startup & Stage */}
+                    <div className="space-y-3.5">
+                      {/* Header */}
                       <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h3 className="font-bold text-base text-slate-900 flex items-center gap-1.5">
-                              <Building2 className="w-4 h-4 text-indigo-600" />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+                              <Building2 className="h-4 w-4 text-ink-muted shrink-0" />
                               <span>{f.company_name}</span>
                             </h3>
-                            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200">
-                              {f.stage}
-                            </span>
+                            <Badge variant="brand">{f.stage}</Badge>
                           </div>
-                          <p className="text-xs text-slate-500 mt-0.5 font-medium">{f.domain}</p>
+                          <p className="mt-0.5 text-xs text-ink-muted">{f.domain}</p>
                         </div>
 
-                        {/* Founder Badge */}
-                        <div className="text-right">
-                          <span className="text-xs font-bold text-slate-900 block">{f.founder_name}</span>
-                          <span className="text-[11px] text-purple-700 font-semibold block">{f.founder_title}</span>
+                        <div className="shrink-0 text-right">
+                          <div className="text-xs font-semibold text-ink">
+                            {f.founder_name}
+                          </div>
+                          <div className="text-[11px] text-ink-muted">
+                            {f.founder_title}
+                          </div>
                         </div>
                       </div>
 
-                      {/* Fit Score & Rationale */}
-                      <div className="mt-3.5 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700">
-                          <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>{f.fit_headline}</span>
+                      {/* Fit Rationale */}
+                      <div className="rounded-md border border-line bg-surface-subtle/60 p-3 space-y-1">
+                        <div className="text-xs font-semibold text-emerald-800">
+                          {f.fit_headline}
                         </div>
-                        <p className="text-[11px] text-slate-600 leading-relaxed font-sans">
+                        <p className="text-xs leading-relaxed text-ink-secondary">
                           {f.fit_rationale}
                         </p>
                       </div>
 
-                      {/* Recent Signal */}
-                      <div className="mt-2 text-[11px] text-slate-500 flex items-start gap-1.5">
-                        <TrendingUp className="w-3.5 h-3.5 text-amber-500 flex-shrink-0 mt-0.5" />
-                        <span><strong>Funding / Growth Signal:</strong> {f.recent_signal}</span>
-                      </div>
-
-                      {/* Contact Channels */}
-                      <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-slate-700 flex items-center gap-1">
-                            <Mail className="w-3.5 h-3.5 text-indigo-600" />
-                            <code className="text-indigo-900 font-mono bg-indigo-50 px-1.5 py-0.5 rounded text-[11px]">{f.founder_email}</code>
+                      {/* Growth Signal */}
+                      {f.recent_signal && (
+                        <div className="flex items-start gap-2 text-xs text-ink-secondary">
+                          <TrendingUp className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                          <span>
+                            <strong className="text-ink">Signal:</strong>{' '}
+                            {f.recent_signal}
                           </span>
+                        </div>
+                      )}
+
+                      {/* Contact Strip */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-xs">
+                        <div className="flex items-center gap-1.5">
+                          <Mail className="h-3.5 w-3.5 text-ink-muted" />
+                          <code className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-ink">
+                            {f.founder_email}
+                          </code>
                         </div>
                         {f.linkedin_url && (
                           <a
                             href={f.linkedin_url}
                             target="_blank"
                             rel="noreferrer"
-                            className="text-blue-600 hover:underline flex items-center gap-1 font-semibold text-[11px]"
+                            className="inline-flex items-center gap-1 font-medium text-brand-600 hover:underline"
                           >
-                            <Linkedin className="w-3.5 h-3.5" />
-                            <span>Founder LinkedIn</span>
-                            <ExternalLink className="w-3 h-3" />
+                            <Linkedin className="h-3.5 w-3.5" />
+                            <span>LinkedIn</span>
+                            <ExternalLink className="h-3 w-3" />
                           </a>
                         )}
                       </div>
                     </div>
 
-                    {/* Action Bar */}
-                    <div className="pt-2 flex items-center gap-2">
-                      <button
+                    {/* Actions */}
+                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3.5">
+                      <Button
+                        variant="outline"
+                        size="sm"
                         onClick={() => handlePreviewResume(f)}
-                        className="px-3 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5 transition"
                       >
-                        <FileText className="w-3.5 h-3.5 text-blue-600" />
-                        <span>Preview 1-Page Resume</span>
-                      </button>
+                        <FileText className="h-3.5 w-3.5" />
+                        <span>Preview 1-Page CV</span>
+                      </Button>
 
-                      <button
+                      <Button
+                        variant={isSent ? 'secondary' : 'success'}
+                        size="sm"
+                        className="flex-1"
                         onClick={() => openFounderModal(f)}
-                        className={`flex-1 py-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm active:scale-95 ${
-                          isSent
-                            ? 'bg-slate-100 text-slate-600 border border-slate-300 hover:bg-slate-200'
-                            : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/20'
-                        }`}
                       >
                         {isSent ? (
                           <>
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                            <span>Sent to Founder (Resend Pitch)</span>
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
+                            <span>Sent · Resend Pitch</span>
                           </>
                         ) : (
                           <>
-                            <Send className="w-4 h-4" />
-                            <span>Review & Send to Founder via SMTP</span>
+                            <Send className="h-3.5 w-3.5" />
+                            <span>Review &amp; Send via SMTP</span>
                           </>
                         )}
-                      </button>
+                      </Button>
                     </div>
-                  </div>
+                  </Card>
                 );
               })}
             </div>
           )}
-        </div>
-      )}
+        </TabsContent>
 
-      {/* TAB 2: GENERAL RECRUITERS */}
-      {tab === 'recruiters' && (
-        <div className="space-y-4">
-          {/* Search Bar */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+        {/* TAB 2: RECRUITERS */}
+        <TabsContent value="recruiters" className="space-y-4">
+          <Card className="p-3.5">
             <form onSubmit={handleRecruiterSearch} className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+              <Input
                 type="text"
-                placeholder="Search by recruiter name, company, or title..."
+                placeholder="Search by recruiter name, company, or title…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-purple-500"
+                className="pl-9"
               />
             </form>
-          </div>
+          </Card>
 
-          {/* Recruiters Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {recruiters.map((r) => (
-              <div key={r.id} className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between space-y-4">
-                <div>
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <h3 className="font-bold text-sm text-slate-900">{r.full_name}</h3>
-                      <p className="text-xs text-purple-700 font-semibold mt-0.5">{r.title || 'Technical Recruiter'}</p>
-                      <p className="text-xs text-slate-500">{r.company_name}</p>
-                    </div>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-100">
-                      {r.source.replace('_', ' ')}
-                    </span>
-                  </div>
-
-                  <div className="mt-3 space-y-1 text-xs text-slate-600">
-                    {r.email && (
-                      <div className="flex items-center gap-1.5 truncate">
-                        <Mail className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-                        <span className="truncate">{r.email}</span>
-                      </div>
-                    )}
-                    {r.linkedin_url && (
-                      <div className="flex items-center gap-1.5 truncate">
-                        <Linkedin className="w-3.5 h-3.5 text-blue-600 flex-shrink-0" />
-                        <a href={r.linkedin_url} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline truncate">
-                          LinkedIn Profile
-                        </a>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => setSelectedRecruiter(r)}
-                  className="w-full py-2 rounded-xl bg-purple-600 text-white text-xs font-bold hover:bg-purple-700 transition flex items-center justify-center gap-1.5 shadow-sm"
-                >
-                  <Mail className="w-3.5 h-3.5" />
-                  <span>Draft Personalized Outreach</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* FOUNDER OUTREACH & SMTP DISPATCH MODAL */}
-      {selectedFounder && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-4 sm:p-5 border-b border-slate-100 flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <Rocket className="w-5 h-5 text-indigo-600" />
-                  <span>Dispatch Cold Pitch to Startup Founder</span>
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Founder: <strong className="text-slate-800">{selectedFounder.founder_name}</strong> ({selectedFounder.founder_title}) &bull; Direct Email:{' '}
-                  <strong className="text-indigo-700">{selectedFounder.founder_email}</strong>
-                </p>
-              </div>
-              <button
-                onClick={() => setSelectedFounder(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
+          {recruitersLoading ? (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <Skeleton key={i} className="h-40 w-full" />
+              ))}
             </div>
-
-            <form onSubmit={handleDispatchFounderEmail} className="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs sm:text-sm">
-              {dispatchSuccess && (
-                <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-300 text-emerald-900 font-semibold flex items-center gap-2 text-xs">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                  <span>{dispatchSuccess}</span>
-                </div>
-              )}
-
-              {/* Resume Info Strip */}
-              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <FileText className="w-5 h-5 text-indigo-600 flex-shrink-0" />
+          ) : recruiters.length === 0 ? (
+            <EmptyState
+              icon={<Users className="h-5 w-5" />}
+              title="No recruiters found"
+              description="Recruiters discovered from job postings and LinkedIn feeds will appear here."
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {recruiters.map((r) => (
+                <Card key={r.id} className="flex flex-col justify-between p-4 space-y-4">
                   <div>
-                    <div className="text-xs font-bold text-slate-800">
-                      Tailored 1-Page ATS Resume Attached (No Hashes)
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-semibold text-ink">
+                          {r.full_name}
+                        </h3>
+                        <p className="truncate text-xs font-medium text-brand-600">
+                          {r.title || 'Technical Recruiter'}
+                        </p>
+                        <p className="truncate text-xs text-ink-muted">
+                          {r.company_name}
+                        </p>
+                      </div>
+                      {r.source && (
+                        <Badge variant="neutral" className="font-mono text-[10px]">
+                          {r.source.replace(/_/g, ' ')}
+                        </Badge>
+                      )}
                     </div>
-                    <div className="text-[11px] text-slate-500">
-                      <code>Harsh_Singh_{selectedFounder.company_name.replace(/[^a-zA-Z0-9]+/g, '_')}_Resume.pdf</code>
+
+                    <div className="mt-3 space-y-1.5 text-xs text-ink-secondary">
+                      {r.email && (
+                        <div className="flex items-center gap-1.5 truncate">
+                          <Mail className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                          <span className="truncate font-mono text-[11px]">{r.email}</span>
+                        </div>
+                      )}
+                      {r.linkedin_url && (
+                        <div className="flex items-center gap-1.5 truncate">
+                          <Linkedin className="h-3.5 w-3.5 shrink-0 text-brand-600" />
+                          <a
+                            href={r.linkedin_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="truncate text-brand-600 hover:underline"
+                          >
+                            LinkedIn Profile
+                          </a>
+                        </div>
+                      )}
                     </div>
                   </div>
+
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => setSelectedRecruiter(r)}
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                    <span>Draft Outreach</span>
+                  </Button>
+                </Card>
+              ))}
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
+
+      {/* Accessible Founder SMTP Dispatch Dialog */}
+      <Dialog
+        open={Boolean(selectedFounder)}
+        onOpenChange={(open) => !open && setSelectedFounder(null)}
+      >
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Dispatch Cold Pitch to Founder</DialogTitle>
+            {selectedFounder && (
+              <DialogDescription>
+                {selectedFounder.founder_name} ({selectedFounder.founder_title}) ·{' '}
+                {selectedFounder.founder_email}
+              </DialogDescription>
+            )}
+          </DialogHeader>
+
+          {selectedFounder && (
+            <form onSubmit={handleDispatchFounderEmail}>
+              <DialogBody className="space-y-4">
+                {dispatchSuccess && (
+                  <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-900">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                    <span>{dispatchSuccess}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-3 rounded-md border border-line bg-surface-subtle/60 p-3 text-xs">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <FileText className="h-4 w-4 shrink-0 text-brand-600" />
+                    <div className="min-w-0">
+                      <div className="font-medium text-ink">
+                        Attached 1-Page ATS Resume
+                      </div>
+                      <code className="block truncate font-mono text-[11px] text-ink-muted">
+                        Harsh_Singh_
+                        {selectedFounder.company_name.replace(/[^a-zA-Z0-9]+/g, '_')}_Resume.pdf
+                      </code>
+                    </div>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={() => handlePreviewResume(selectedFounder)}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>Preview</span>
+                  </Button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handlePreviewResume(selectedFounder)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-white text-xs font-semibold text-slate-700 flex items-center gap-1"
-                >
-                  <Eye className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>Preview PDF</span>
-                </button>
-              </div>
 
-              {/* Subject */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                  Email Subject Line
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={customSubject}
-                  onChange={(e) => setCustomSubject(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
+                <div>
+                  <Label htmlFor="founder-subject">Email Subject</Label>
+                  <Input
+                    id="founder-subject"
+                    type="text"
+                    required
+                    value={customSubject}
+                    onChange={(e) => setCustomSubject(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                </div>
 
-              {/* Body */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                  Personalized Founder Cold Pitch
-                </label>
-                <textarea
-                  rows={9}
-                  required
-                  value={customBody}
-                  onChange={(e) => setCustomBody(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 font-sans leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
+                <div>
+                  <Label htmlFor="founder-body">Pitch Message</Label>
+                  <Textarea
+                    id="founder-body"
+                    rows={9}
+                    required
+                    value={customBody}
+                    onChange={(e) => setCustomBody(e.target.value)}
+                  />
+                </div>
+              </DialogBody>
 
-              {/* Actions */}
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                <button
-                  type="button"
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  size="sm"
                   onClick={() => setSelectedFounder(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold border border-slate-300 text-slate-700 hover:bg-slate-100 transition"
                 >
                   Cancel
-                </button>
-
-                <button
+                </Button>
+                <Button
                   type="submit"
+                  variant="success"
+                  size="sm"
                   disabled={dispatching}
-                  className="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-md shadow-emerald-600/20 disabled:opacity-50 transition active:scale-95"
                 >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>{dispatching ? 'Dispatching via SMTP...' : 'Dispatch Email to Founder via SMTP'}</span>
-                </button>
-              </div>
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{dispatching ? 'Dispatching…' : 'Send via SMTP'}</span>
+                </Button>
+              </DialogFooter>
             </form>
-          </div>
-        </div>
-      )}
+          )}
+        </DialogContent>
+      </Dialog>
 
-      {/* RECRUITER OUTREACH MODAL */}
       {selectedRecruiter && (
         <RecruiterOutreachModal
           recruiter={selectedRecruiter}
@@ -513,6 +530,6 @@ export default function RecruitersPage() {
           onRefresh={loadRecruiters}
         />
       )}
-    </div>
+    </PageContainer>
   );
 }
