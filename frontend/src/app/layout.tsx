@@ -39,35 +39,35 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <ClerkProvider
-      signInUrl="/login"
-      signUpUrl="/sign-up"
-      afterSignOutUrl="/"
-      appearance={{
-        variables: {
-          colorPrimary: '#1D4ED8',
-          colorBackground: '#FFFFFF',
-          colorText: '#141413',
-          colorTextSecondary: '#57534E',
-          colorInputBackground: '#FFFFFF',
-          colorInputText: '#141413',
-          borderRadius: '0.375rem',
-        },
-        elements: {
-          card: 'shadow-card border border-line rounded-lg',
-          formButtonPrimary:
-            'bg-brand-600 hover:bg-brand-700 text-sm font-medium shadow-card',
-          socialButtonsBlockButton:
-            'border border-line hover:bg-surface-subtle text-ink text-sm font-medium',
-          footerActionLink: 'text-brand-600 hover:text-brand-700 font-medium',
-        },
-      }}
+    <html
+      lang="en"
+      className={`h-full bg-canvas ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
     >
-      <html
-        lang="en"
-        className={`h-full bg-canvas ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
-      >
-        <body className="h-full flex flex-col md:flex-row overflow-hidden font-sans text-ink bg-canvas antialiased selection:bg-brand-600 selection:text-white">
+      <body className="h-full flex flex-col md:flex-row overflow-hidden font-sans text-ink bg-canvas antialiased selection:bg-brand-600 selection:text-white">
+        <ClerkProvider
+          signInUrl="/login"
+          signUpUrl="/sign-up"
+          afterSignOutUrl="/"
+          appearance={{
+            variables: {
+              colorPrimary: '#1D4ED8',
+              colorBackground: '#FFFFFF',
+              colorForeground: '#141413',
+              colorMutedForeground: '#57534E',
+              colorInput: '#FFFFFF',
+              colorInputForeground: '#141413',
+              borderRadius: '0.375rem',
+            },
+            elements: {
+              card: 'shadow-card border border-line rounded-lg',
+              formButtonPrimary:
+                'bg-brand-600 hover:bg-brand-700 text-sm font-medium shadow-card',
+              socialButtonsBlockButton:
+                'border border-line hover:bg-surface-subtle text-ink text-sm font-medium',
+              footerActionLink: 'text-brand-600 hover:text-brand-700 font-medium',
+            },
+          }}
+        >
           <Navigation />
           <main className="flex-1 flex flex-col min-w-0 overflow-y-auto pb-16 md:pb-0">
             {children}
@@ -80,8 +80,8 @@ export default function RootLayout({
               className: 'font-sans text-sm border border-line shadow-dialog',
             }}
           />
-        </body>
-      </html>
-    </ClerkProvider>
+        </ClerkProvider>
+      </body>
+    </html>
   );
 }
