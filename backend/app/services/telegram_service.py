@@ -1,7 +1,11 @@
 import os
 import re
 import uuid
-import fcntl
+import tempfile
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import logging
 import urllib.parse
 import httpx
@@ -975,16 +979,18 @@ class TelegramBotService:
             return
 
         # Multi-worker lock: Ensure only 1 uvicorn worker runs getUpdates poller
-        try:
-            self._lock_file = open("/tmp/agenthunt_telegram_poller.lock", "w")
-            fcntl.flock(self._lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except (BlockingIOError, IOError):
+        if fcntl is not None:
             try:
-                self._lock_file.close()
-            except Exception:
-                pass
-            logger.info("Another worker holds the Telegram bot poller lock. Skipping polling in this process.")
-            return
+                lock_path = os.path.join(tempfile.gettempdir(), "joborbit_telegram_poller.lock")
+                self._lock_file = open(lock_path, "w")
+                fcntl.flock(self._lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except (BlockingIOError, IOError):
+                try:
+                    self._lock_file.close()
+                except Exception:
+                    pass
+                logger.info("Another worker holds the Telegram bot poller lock. Skipping polling in this process.")
+                return
 
         self.is_running = True
         logger.info("Starting Telegram Bot listener for @JobApplyHashbot (single worker lock acquired)...")
