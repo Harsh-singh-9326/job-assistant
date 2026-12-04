@@ -190,6 +190,19 @@ class EmailService:
         if not all([smtp_host, username, password, to_email]):
             raise ValueError("Incomplete SMTP credentials or recipient email address.")
 
+        # Anti-ban daily send throttle per sender address
+        from app.config import settings
+        today_key = f"{username.lower()}:{datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
+        if not hasattr(self, "_daily_send_counts"):
+            self._daily_send_counts: Dict[str, int] = {}
+        sent_today = self._daily_send_counts.get(today_key, 0)
+        max_per_day = getattr(settings, "SMTP_MAX_EMAILS_PER_DAY", 20)
+        if sent_today >= max_per_day:
+            raise ValueError(
+                f"Daily anti-spam limit reached ({max_per_day} emails/day for {username}). "
+                "Wait until tomorrow to protect your sender reputation."
+            )
+
         server = None
         try:
             if use_ssl or smtp_port == 465:
@@ -225,10 +238,11 @@ class EmailService:
                     # Replace hashes with clean candidate name
                     clean_filename = re.sub(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}_?', '', clean_filename)
                     clean_filename = re.sub(r'_[0-9a-fA-F]{4,8}\.', '.', clean_filename)
+                    safe_sender = re.sub(r'[^a-zA-Z0-9]+', '_', clean_from).strip('_') or "Candidate"
                     if clean_filename.startswith("Resume_"):
-                        clean_filename = "Harsh_Singh_" + clean_filename
+                        clean_filename = f"{safe_sender}_{clean_filename}"
                     if not clean_filename.endswith(".pdf"):
-                        clean_filename = "Harsh_Singh_Resume.pdf"
+                        clean_filename = f"{safe_sender}_Resume.pdf"
 
                 part = MIMEBase("application", "pdf")
                 part.set_payload(attachment_bytes)
@@ -240,10 +254,13 @@ class EmailService:
                 msg.attach(part)
 
             server.sendmail(username, [to_email], msg.as_string())
+            self._daily_send_counts[today_key] = sent_today + 1
             return {
                 "status": "success",
                 "to": to_email,
-                "sent_at": datetime.now(timezone.utc).isoformat()
+                "sent_at": datetime.now(timezone.utc).isoformat(),
+                "daily_sent_count": sent_today + 1,
+                "daily_limit": max_per_day,
             }
         finally:
             if server:

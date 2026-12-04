@@ -155,3 +155,65 @@ async def add_manual_job(
     await db.commit()
     await db.refresh(job)
     return job
+
+
+@router.post("/ingest-alerts")
+async def ingest_job_alert_emails(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Ban-safe IMAP ingestion: reads LinkedIn, Naukri, Indeed, and Wellfound job-alert emails
+    from the user's configured Gmail/SMTP account and saves deduplicated JobPostings.
+    """
+    import json
+    from app.models.audit import IntegrationConfig
+    from app.core.security import decrypt_credential
+    from app.services.email_alert_ingestor import email_alert_ingestor
+
+    config = (
+        await db.execute(
+            select(IntegrationConfig).where(
+                IntegrationConfig.provider == f"smtp_{current_user.id}"
+            )
+        )
+    ).scalars().first()
+    if not config or not config.encrypted_credentials:
+        raise HTTPException(
+            status_code=400,
+            detail="Configure your Gmail/SMTP App Password in SMTP Settings first to ingest job alert emails.",
+        )
+
+    cred = json.loads(decrypt_credential(config.encrypted_credentials))
+    username = cred.get("username")
+    password = cred.get("password")
+    if not username or not password:
+        raise HTTPException(status_code=400, detail="Incomplete Gmail/IMAP credentials.")
+
+    extracted = await email_alert_ingestor.ingest_from_imap(
+        username=username,
+        password=password,
+        imap_host="imap.gmail.com",
+    )
+
+    added = 0
+    skipped = 0
+    for item in extracted:
+        existing = (
+            await db.execute(
+                select(JobPosting).where(JobPosting.fingerprint == item["fingerprint"])
+            )
+        ).scalars().first()
+        if existing:
+            skipped += 1
+            continue
+        db.add(JobPosting(**item))
+        added += 1
+
+    await db.commit()
+    return {
+        "status": "success",
+        "ingested_count": added,
+        "duplicate_count": skipped,
+        "message": f"Ingested {added} new jobs from LinkedIn/Naukri email alerts ({skipped} duplicates skipped).",
+    }

@@ -733,6 +733,18 @@ export const api = {
     return res.json();
   },
 
+  async ingestJobAlerts() {
+    const res = await fetch(`${API_BASE}/jobs/ingest-alerts`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Email alert ingestion failed');
+    }
+    return res.json();
+  },
+
   // Job Existence Verification & Application Filter
   async getVerificationSummary() {
     const res = await fetch(`${API_BASE}/verification/summary`, {

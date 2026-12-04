@@ -294,12 +294,15 @@ export default function VerificationPage() {
               aria-label="Role category"
               className="text-xs"
             >
-              <option value="all">All Roles</option>
-              <option value="devops">DevOps Engineer</option>
-              <option value="cloud">Cloud Engineer</option>
-              <option value="sre">SRE</option>
-              <option value="linux">Linux / Infra</option>
-              <option value="platform">Platform Engineer</option>
+              <option value="all">All Fields &amp; Roles</option>
+              <option value="fullstack">Full-Stack / Software</option>
+              <option value="frontend">Frontend Engineering</option>
+              <option value="backend">Backend Engineering</option>
+              <option value="data">Data Science &amp; AI/ML</option>
+              <option value="devops">Cloud &amp; DevOps</option>
+              <option value="product">Product Management</option>
+              <option value="design">UI/UX Design</option>
+              <option value="security">Cybersecurity</option>
             </Select>
 
             <Button

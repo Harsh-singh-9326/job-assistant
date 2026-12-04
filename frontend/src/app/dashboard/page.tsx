@@ -20,7 +20,12 @@ import { toast } from 'sonner';
 import { api, getToken } from '@/lib/api';
 import JobCard from '@/components/JobCard';
 import TinderJobSwiper from '@/components/TinderJobSwiper';
-import ResumeConfirmationWizard from '@/components/ResumeConfirmationWizard';
+import FieldOnboardingFlow from '@/components/FieldOnboardingFlow';
+import {
+  CareerPreferences,
+  EXPERIENCE_LABELS,
+  loadCareerPreferences,
+} from '@/lib/preferences';
 import {
   JobDetailModal,
   ApplicationModal,
@@ -45,6 +50,7 @@ import {
 export default function Dashboard() {
   const [data, setData] = useState<any>(null);
   const [userProfile, setUserProfile] = useState<any>(null);
+  const [prefs, setPrefs] = useState<CareerPreferences>(() => loadCareerPreferences());
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [loading, setLoading] = useState(true);
   const [discovering, setDiscovering] = useState(false);
@@ -77,7 +83,9 @@ export default function Dashboard() {
       );
       setTinderJobs([...best, ...general]);
 
-      if (profileRes && !profileRes.onboarding_completed) {
+      const localPrefs = loadCareerPreferences();
+      setPrefs(localPrefs);
+      if (!localPrefs.onboardingCompleted && localPrefs.favoriteFields.length === 0 && (!profileRes || !profileRes.onboarding_completed)) {
         setShowOnboarding(true);
       }
     } catch (e: any) {
@@ -95,9 +103,15 @@ export default function Dashboard() {
   const handleDiscoverNow = async () => {
     try {
       setDiscovering(true);
-      await api.triggerDiscovery();
+      await api.triggerDiscovery({
+        keywords: prefs.favoriteFields.length > 0 ? prefs.favoriteFields : undefined,
+        location: prefs.preferredLocation || 'India / Remote',
+      });
       toast.success('Job discovery cycle started', {
-        description: 'Scanning configured job streams and ATS boards.',
+        description:
+          prefs.favoriteFields.length > 0
+            ? `Scanning LinkedIn, Naukri & ATS boards for: ${prefs.favoriteFields.join(', ')}`
+            : 'Scanning configured job streams and ATS boards.',
       });
       loadData();
     } catch (e: any) {
@@ -161,9 +175,10 @@ export default function Dashboard() {
 
   if (showOnboarding) {
     return (
-      <ResumeConfirmationWizard
+      <FieldOnboardingFlow
         initialProfile={userProfile}
-        onComplete={() => {
+        onComplete={(savedPrefs) => {
+          setPrefs(savedPrefs);
           setShowOnboarding(false);
           loadData();
         }}
@@ -171,13 +186,22 @@ export default function Dashboard() {
     );
   }
 
+  const activeFields =
+    prefs.favoriteFields.length > 0
+      ? prefs.favoriteFields
+      : data?.recommended_job_categories || [];
+
   return (
     <PageContainer>
       {/* 1. Command Center Header */}
       <PageHeader
-        eyebrow="Operations Overview"
-        title={data?.welcome_message || 'Recruitment Command Center'}
-        description="Autonomous multi-source discovery, 5-check verification, ATS resume tailoring, and direct outreach."
+        eyebrow={
+          activeFields.length > 0
+            ? `Personalized For · ${activeFields.join(' · ')}`
+            : 'Operations Overview'
+        }
+        title={data?.welcome_message || 'JobOrbit Command Center'}
+        description={`Autonomous job discovery, 5-check verification, and ATS tailoring focused on your selected fields (${EXPERIENCE_LABELS[prefs.experienceLevel]} · ${prefs.preferredLocation}).`}
         actions={
           <>
             <Button
@@ -263,17 +287,23 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {data?.recommended_job_categories &&
-          data.recommended_job_categories.length > 0 && (
+        {activeFields.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-line bg-surface-subtle/50 px-4 py-2.5 text-xs">
               <span className="mr-1 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
-                Target Roles:
+                Your Favorite Fields:
               </span>
-              {data.recommended_job_categories.map((cat: string, idx: number) => (
-                <Badge key={idx} variant="outline">
+              {activeFields.map((cat: string, idx: number) => (
+                <Badge key={idx} variant="brand">
                   {cat}
                 </Badge>
               ))}
+              <button
+                type="button"
+                onClick={() => setShowOnboarding(true)}
+                className="ml-auto text-xs font-medium text-brand-600 hover:underline"
+              >
+                Change fields
+              </button>
             </div>
           )}
       </Card>

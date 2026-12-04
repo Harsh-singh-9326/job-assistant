@@ -66,6 +66,13 @@ class ApifyService:
                 "location": location,
                 "maxItems": limit
             }
+        elif "naukri" in source_lower:
+            actor_id = settings.APIFY_ACTOR_NAUKRI
+            run_input = {
+                "keywords": keywords[:3],
+                "location": location if location.lower() != "remote" else "India",
+                "maxItems": limit
+            }
         else:
             actor_id = settings.APIFY_ACTOR_GENERIC
             run_input = {

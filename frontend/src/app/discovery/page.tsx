@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Search, Play, RotateCw, Radar } from 'lucide-react';
+import Link from 'next/link';
+import { Search, Play, RotateCw, Radar, Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
+import { loadCareerPreferences } from '@/lib/preferences';
 import JobCard from '@/components/JobCard';
 import {
   JobDetailModal,
@@ -31,6 +33,15 @@ export default function JobDiscoveryPage() {
   const [workType, setWorkType] = useState('');
   const [discovering, setDiscovering] = useState(false);
   const [crawlingAts, setCrawlingAts] = useState(false);
+  const [ingestingAlerts, setIngestingAlerts] = useState(false);
+  const [favoriteFields, setFavoriteFields] = useState<string[]>([]);
+  const [preferredLocation, setPreferredLocation] = useState('India / Remote');
+
+  useEffect(() => {
+    const p = loadCareerPreferences();
+    setFavoriteFields(p.favoriteFields);
+    if (p.preferredLocation) setPreferredLocation(p.preferredLocation);
+  }, []);
 
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [selectedJob, setSelectedJob] = useState<any>(null);
@@ -63,7 +74,10 @@ export default function JobDiscoveryPage() {
   const triggerDiscovery = async () => {
     try {
       setDiscovering(true);
-      const res = await api.triggerDiscovery();
+      const res = await api.triggerDiscovery({
+        keywords: favoriteFields.length > 0 ? favoriteFields : undefined,
+        location: preferredLocation,
+      });
       toast.success(`Discovery complete: ${res.discovered_count} new jobs`, {
         description: `${res.duplicate_count} duplicate listings skipped.`,
       });
@@ -72,6 +86,19 @@ export default function JobDiscoveryPage() {
       toast.error('Discovery failed', { description: e.message });
     } finally {
       setDiscovering(false);
+    }
+  };
+
+  const triggerAlertIngest = async () => {
+    try {
+      setIngestingAlerts(true);
+      const res = await api.ingestJobAlerts();
+      toast.success(res.message || 'Email job alerts ingested');
+      loadJobs();
+    } catch (e: any) {
+      toast.error('Alert ingestion failed', { description: e.message });
+    } finally {
+      setIngestingAlerts(false);
     }
   };
 
@@ -143,11 +170,24 @@ export default function JobDiscoveryPage() {
   return (
     <PageContainer>
       <PageHeader
-        eyebrow="Discovery Engine"
+        eyebrow={
+          favoriteFields.length > 0
+            ? `Tailored Stream · ${favoriteFields.join(' · ')}`
+            : 'Discovery Engine'
+        }
         title="Job Stream"
-        description="Aggregated across LinkedIn, Indeed, Naukri, Wellfound, and direct ATS career boards with deterministic deduplication."
+        description="Ban-safe aggregation across LinkedIn, Naukri, Indeed (via JSearch/SerpAPI), direct ATS boards, and your job-alert emails."
         actions={
           <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={triggerAlertIngest}
+              disabled={ingestingAlerts}
+            >
+              <Mail className={`h-3.5 w-3.5 ${ingestingAlerts ? 'animate-spin' : ''}`} />
+              <span>{ingestingAlerts ? 'Syncing Alerts…' : 'Sync Email Alerts'}</span>
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -170,6 +210,17 @@ export default function JobDiscoveryPage() {
         }
       />
 
+      {favoriteFields.length === 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-brand-200 bg-brand-50/50 px-4 py-2.5 text-xs text-brand-900">
+          <span>
+            Personalize your Job Stream by choosing up to 3 favorite career fields.
+          </span>
+          <Link href="/onboarding" className="font-semibold text-brand-700 hover:underline">
+            Set Career Fields →
+          </Link>
+        </div>
+      )}
+
       {/* Filter Bar */}
       <Card className="p-3.5">
         <div className="flex flex-col gap-2.5 md:flex-row md:items-center">
@@ -177,7 +228,7 @@ export default function JobDiscoveryPage() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
             <Input
               type="text"
-              placeholder="Search title, AWS, Linux, Kubernetes, or company…"
+              placeholder="Search by role, skill, or company…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-9"
@@ -189,12 +240,14 @@ export default function JobDiscoveryPage() {
               value={source}
               onChange={(e) => setSource(e.target.value)}
               aria-label="Filter by source"
-              className="flex-1 sm:w-40"
+              className="flex-1 sm:w-44"
             >
               <option value="">All Sources</option>
               <option value="linkedin">LinkedIn</option>
+              <option value="naukri">Naukri</option>
               <option value="indeed">Indeed</option>
-              <option value="career_pages">Career Pages</option>
+              <option value="google_jobs">Google Jobs / JSearch</option>
+              <option value="career_pages">Direct ATS Boards</option>
               <option value="wellfound">Wellfound</option>
             </Select>
 

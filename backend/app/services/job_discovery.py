@@ -9,6 +9,7 @@ from app.models.recruiter import Recruiter
 from app.models.audit import AuditLog
 from app.models.profile import UserProfile
 from app.services.apify_service import apify_service
+from app.services.jsearch_service import jsearch_service
 from app.services.job_normalizer import job_normalizer
 from app.services.india_job_aggregator import india_job_aggregator
 from app.services.ai_matcher import ai_matching_engine
@@ -45,32 +46,58 @@ class JobDiscoveryEngine:
             res = await db.execute(profile_query)
             profile = res.scalars().first()
             if profile and profile.target_roles and not keywords:
-                keywords = profile.target_roles[:4]
-                
+                keywords = [r.strip() for r in profile.target_roles if r and r.strip()][:3]
+            if profile and profile.location and location == "Remote":
+                location = profile.location
+
         if not keywords:
-            keywords = [
-                "AWS Cloud Engineer",
-                "DevOps Engineer",
-                "Linux System Administrator",
-                "Cloud Infrastructure Engineer"
-            ]
-            
+            keywords = ["Software Engineer", "Full-Stack Developer", "Cloud Engineer"]
+
         target_sources = sources or ["remoteok", "arbeitnow", "remotive", "jobicy"]
         discovered_count = 0
         duplicate_count = 0
         newly_saved_jobs: List[JobPosting] = []
 
-        # 1. Fetch from India Job Aggregator (Greenhouse, Lever, Ashby, RemoteOK, Arbeitnow, Remotive, Jobicy)
+        # 1. Unified Ban-Safe Aggregator (LinkedIn + Naukri + Indeed via JSearch / SerpAPI Google Jobs)
         scraped_list: List[Dict[str, Any]] = []
+        if jsearch_service.is_configured():
+            try:
+                unified_jobs = await jsearch_service.search_all(
+                    queries=keywords,
+                    location=location,
+                    limit_per_query=10,
+                )
+                scraped_list.extend(unified_jobs)
+            except Exception as e:
+                logger.error(f"Error fetching JSearch/SerpAPI jobs: {e}")
+
+        # 2. Direct Public ATS & Live Job Streams (Greenhouse, Lever, Ashby, RemoteOK, Remotive, Arbeitnow, Jobicy)
         try:
             live_jobs = await india_job_aggregator.aggregate_all_sources()
-            scraped_list.extend(live_jobs)
+            # Filter live stream jobs to match the user's chosen fields when custom roles are set
+            role_tokens = {
+                tok.lower()
+                for kw in keywords
+                for tok in kw.replace("/", " ").replace("-", " ").split()
+                if len(tok) > 2
+            }
+            if role_tokens:
+                matched_live = [
+                    j for j in live_jobs
+                    if any(
+                        tok in f"{j.get('title', '')} {j.get('description_raw', '')[:400]}".lower()
+                        for tok in role_tokens
+                    )
+                ]
+                scraped_list.extend(matched_live or live_jobs[:20])
+            else:
+                scraped_list.extend(live_jobs)
         except Exception as e:
-            logger.error(f"Error aggregating live India & remote streams: {e}")
+            logger.error(f"Error aggregating live ATS & remote streams: {e}")
 
-        # 2. If Apify is configured, also fetch from Apify actors
+        # 3. Cookie-less Apify Actors (LinkedIn, Indeed, Naukri) when configured
         if apify_service.is_configured():
-            for src in ["linkedin", "indeed"]:
+            for src in ["linkedin", "naukri", "indeed"]:
                 try:
                     apify_jobs = await apify_service.scrape_source(
                         source=src,

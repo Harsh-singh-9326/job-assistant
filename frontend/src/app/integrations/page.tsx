@@ -15,9 +15,21 @@ import {
 
 const PROVIDERS = [
   {
+    id: 'jsearch',
+    title: 'RapidAPI JSearch (LinkedIn + Naukri + Indeed)',
+    desc: 'Recommended ban-safe aggregator: fetches live LinkedIn, Naukri, Indeed, and Glassdoor jobs for your chosen fields in one API without touching personal cookies.',
+    placeholder: 'rapidapi_key_********************************',
+  },
+  {
+    id: 'serpapi',
+    title: 'SerpAPI Google Jobs',
+    desc: 'Alternative ban-safe aggregator indexing LinkedIn, Naukri, Foundit, and company career boards via Google Jobs.',
+    placeholder: 'serpapi_key_********************************',
+  },
+  {
     id: 'apify',
-    title: 'Apify Job Scraping',
-    desc: 'Automates job discovery across LinkedIn, Indeed, Naukri, and career pages via Apify actors.',
+    title: 'Apify Cookie-less Actors (LinkedIn, Naukri, Indeed)',
+    desc: 'Runs cloud scraping actors with managed proxies — never uses your personal account credentials.',
     placeholder: 'apify_api_********************************',
   },
   {

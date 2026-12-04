@@ -29,7 +29,7 @@ async def list_integrations(
     configs = (await db.execute(query)).scalars().all()
     
     # Standard integrations list
-    providers = ["apify", "openai", "anthropic", "gmail", "linkedin"]
+    providers = ["jsearch", "serpapi", "apify", "openai", "anthropic", "gmail", "linkedin"]
     existing_map = {c.provider: c for c in configs}
     
     result = []
@@ -91,6 +91,10 @@ async def save_integration_config(
     # Also update in-memory settings if applicable
     if provider.lower() == "apify" and token:
         settings.APIFY_API_TOKEN = token
+    elif provider.lower() == "jsearch" and token:
+        settings.JSEARCH_API_KEY = token
+    elif provider.lower() == "serpapi" and token:
+        settings.SERPAPI_API_KEY = token
     elif provider.lower() == "openai" and token:
         settings.OPENAI_API_KEY = token
     elif provider.lower() == "anthropic" and token:

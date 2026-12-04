@@ -46,11 +46,15 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: Optional[str] = Field(default=None, env="ANTHROPIC_API_KEY")
     ANTHROPIC_MODEL: str = Field(default="claude-3-5-sonnet-20241022", env="ANTHROPIC_MODEL")
     
-    # Apify Integration
+    # Apify & Ban-Safe Job Aggregator APIs
     APIFY_API_TOKEN: Optional[str] = Field(default=None, env="APIFY_API_TOKEN")
     APIFY_ACTOR_LINKEDIN: str = Field(default="curious_coder/linkedin-jobs-scraper", env="APIFY_ACTOR_LINKEDIN")
     APIFY_ACTOR_INDEED: str = Field(default="misceres/indeed-scraper", env="APIFY_ACTOR_INDEED")
+    APIFY_ACTOR_NAUKRI: str = Field(default="muhammetakkurtt/naukri-job-scraper", env="APIFY_ACTOR_NAUKRI")
     APIFY_ACTOR_GENERIC: str = Field(default="epctex/generic-job-scraper", env="APIFY_ACTOR_GENERIC")
+    JSEARCH_API_KEY: Optional[str] = Field(default=None, env="JSEARCH_API_KEY")
+    SERPAPI_API_KEY: Optional[str] = Field(default=None, env="SERPAPI_API_KEY")
+    SMTP_MAX_EMAILS_PER_DAY: int = Field(default=20, env="SMTP_MAX_EMAILS_PER_DAY")
     
     # Email / Outreach
     GMAIL_CLIENT_ID: Optional[str] = Field(default=None, env="GMAIL_CLIENT_ID")
