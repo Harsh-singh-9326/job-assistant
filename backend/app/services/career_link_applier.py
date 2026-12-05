@@ -633,19 +633,36 @@ class CareerLinkApplierService:
             return None
 
     @staticmethod
-    async def _detect_blocking_challenge(page: Page, include_form_captcha: bool = False) -> Optional[str]:
+    async def _detect_blocking_challenge(
+        page: Page,
+        include_form_captcha: bool = False,
+        block_only_if_no_form: bool = False,
+    ) -> Optional[str]:
         """
         Detects visible interactive CAPTCHA / Cloudflare Turnstile / human-verification gates.
-        When include_form_captcha=True (right before live submit), also catches portal-native text/image CAPTCHA fields.
+        When block_only_if_no_form=True (pre-fill scan), only blocks immediately for full-page gates
+        or when no fillable application form controls exist on the page, allowing inline form fields
+        to be inspected and filled before stopping cleanly at the challenge prior to Submit.
         Never attempts to solve or bypass challenges.
         """
         try:
             info = await page.evaluate(
-                """(includeFormCaptcha) => {
+                """([includeFormCaptcha, blockOnlyIfNoForm]) => {
                     const bodyText = (document.body ? document.body.innerText : '').toLowerCase();
                     const title = (document.title || '').toLowerCase();
                     if (title.includes('just a moment') || bodyText.includes('verify you are human') || bodyText.includes('checking your browser')) {
                         return 'Cloudflare / Anti-bot human verification gate detected.';
+                    }
+                    const fillableCount = Array.from(document.querySelectorAll('input, textarea, select')).filter(el => {
+                        const t = (el.type || '').toLowerCase();
+                        if (['hidden', 'submit', 'button', 'reset'].includes(t)) return false;
+                        const m = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '')).toLowerCase();
+                        if (m.includes('captcha') || m.includes('g-recaptcha')) return false;
+                        const r = el.getBoundingClientRect();
+                        return r.width > 10 && r.height > 10;
+                    }).length;
+                    if (blockOnlyIfNoForm && fillableCount >= 2) {
+                        return null;
                     }
                     // Visible reCAPTCHA / hCaptcha / Turnstile challenge widgets
                     const iframes = Array.from(document.querySelectorAll('iframe'));
@@ -672,7 +689,7 @@ class CareerLinkApplierService:
                     }
                     return null;
                 }""",
-                include_form_captcha,
+                [include_form_captcha, block_only_if_no_form],
             )
             return info
         except Exception:
@@ -2100,7 +2117,7 @@ class CareerLinkApplierService:
                 value = ""
             elif "last name" in meta or f.get("id") in ("last_name", "lastName") or "lastname" in meta:
                 value = last_name
-            elif any(k in meta for k in ["full name", "your name", "_systemfield_name"]) or meta.strip() in ["name", "name*"]:
+            elif any(k in meta for k in ["full name", "your name", "_systemfield_name"]) or lbl.strip(" *:").lower() in ("name", "full name", "your name", "candidate name"):
                 value = full_name
             elif ftype == "email" or has_word("email|e-mail", meta):
                 onboarding_email = onboarding_data.get("contact_email") or onboarding_data.get("email")
@@ -2442,7 +2459,7 @@ class CareerLinkApplierService:
             await page.goto(url, timeout=30000, wait_until="domcontentloaded")
             await page.wait_for_timeout(2000)
 
-            challenge = await self._detect_blocking_challenge(page)
+            challenge = await self._detect_blocking_challenge(page, block_only_if_no_form=True)
             if challenge:
                 shot = await self._take_screenshot(page, user.id, "challenge")
                 logs.append({"timestamp": now_iso(), "action": "CHALLENGE_DETECTED", "details": challenge, "status": "warning"})
@@ -3000,12 +3017,15 @@ class CareerLinkApplierService:
                     "logs": logs,
                 }
 
-            # Check interactive iframe challenges (reCAPTCHA / Turnstile / Cloudflare)
+            # Check interactive iframe challenges (reCAPTCHA / Turnstile / Cloudflare) right before Submit
             post_fill_challenge = await self._detect_blocking_challenge(page, include_form_captcha=False)
             if post_fill_challenge:
                 shot = await self._take_screenshot(page, user.id, "pre_submit_challenge")
-                outcome_message = post_fill_challenge
-                logs.append({"timestamp": now_iso(), "action": "CHALLENGE_STOP", "details": post_fill_challenge, "status": "warning"})
+                outcome_message = (
+                    f"Populated {filled_count} form fields on {curr_domain}, and stopped cleanly before Submit: "
+                    f"{post_fill_challenge} Review the verification screenshot & DOCX Audit Report, or complete verification in your browser."
+                )
+                logs.append({"timestamp": now_iso(), "action": "CHALLENGE_STOP", "details": outcome_message, "status": "warning"})
                 return None
 
             submission_status, approval_status, outcome_message, shot = await _complete_live_submit(
@@ -3102,7 +3122,7 @@ class CareerLinkApplierService:
             await page.goto(url, timeout=30000, wait_until="domcontentloaded")
             await page.wait_for_timeout(2000)
 
-            challenge = await self._detect_blocking_challenge(page)
+            challenge = await self._detect_blocking_challenge(page, block_only_if_no_form=True)
             if challenge:
                 shot = await self._take_screenshot(page, user.id, "blocked")
                 logs.append({"timestamp": now_iso(), "action": "CHALLENGE_DETECTED", "details": challenge, "status": "warning"})
