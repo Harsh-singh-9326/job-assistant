@@ -1684,13 +1684,28 @@ class CareerLinkApplierService:
                 const results = [];
                 const seenSelectors = new Set();
 
+                const isStyleHidden = (el) => {
+                    const cs = window.getComputedStyle(el);
+                    if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') === 0) return true;
+                    let cur = el.parentElement;
+                    for (let depth = 0; depth < 4 && cur; depth++) {
+                        const wcs = window.getComputedStyle(cur);
+                        const wr = cur.getBoundingClientRect();
+                        if (wcs.display === 'none' || wcs.visibility === 'hidden') return true;
+                        if (wcs.overflow === 'hidden' && (wr.width <= 3 || wr.height <= 3)) return true;
+                        cur = cur.parentElement;
+                    }
+                    return false;
+                };
+
                 const isIgnorable = (el) => {
                     if (el.disabled || el.readOnly) return true;
                     const tag = el.tagName.toLowerCase();
                     const type = tag === 'textarea' ? 'textarea' : (tag === 'select' ? 'select' : (el.type || 'text').toLowerCase());
                     if (['hidden', 'submit', 'button', 'reset', 'search', 'image'].includes(type)) return true;
                     const cls = String(el.className || '').toLowerCase();
-                    if (cls.includes('readonly') || cls.includes('requiredinput')) return true;
+                    if (cls.includes('readonly') || cls.includes('requiredinput') || cls.includes('dropzone-input')) return true;
+                    if (type !== 'file' && isStyleHidden(el)) return true;
                     const nameId = ((el.name || '') + ' ' + (el.id || '')).toLowerCase();
                     if (nameId.includes('g-recaptcha') || nameId.includes('h-captcha') || nameId.includes('turnstile')) return true;
                     if ((el.id || '').includes('iti-') && type === 'search') return true;
@@ -1701,7 +1716,7 @@ class CareerLinkApplierService:
                     }
                     const meta = (nameId + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
                     if (/search keyword|search job|newsletter|subscribe|cookie/.test(meta)) return true;
-                    if (el.closest('nav, header, footer, [role="search"], [class*="filter" i], [id*="filter" i]')) return true;
+                    if (el.closest('nav, header, footer, [role="search"], [class*="filter" i], [id*="filter" i], .wpforms-field-hp')) return true;
                     return false;
                 };
 
@@ -1740,6 +1755,13 @@ class CareerLinkApplierService:
                             if (lbl && lbl.innerText.trim()) return lbl.innerText.trim();
                         } catch (e) {}
                     }
+                    const innerField = el.closest('.wpforms-field:not(.wpforms-field-layout), .field, .form-field, .form-group, [class*="question" i]');
+                    if (innerField) {
+                        const lbl = innerField.querySelector('label, legend');
+                        if (lbl && lbl !== el && lbl.innerText && lbl.innerText.trim().length < 220) {
+                            return lbl.innerText.trim();
+                        }
+                    }
                     const aria = el.getAttribute('aria-label');
                     if (aria && aria.trim()) return aria.trim();
                     const ariaBy = el.getAttribute('aria-labelledby');
@@ -1749,7 +1771,7 @@ class CareerLinkApplierService:
                     }
                     const closestLbl = el.closest('label');
                     if (closestLbl && closestLbl.innerText.trim()) return closestLbl.innerText.trim();
-                    const container = el.closest('.field, .form-field, [class*="field" i], [class*="question" i], [class*="input" i], div');
+                    const container = el.closest('[class*="field" i]:not(.wpforms-field-layout), [class*="input" i], div');
                     if (container && container.querySelectorAll('input:not([type="hidden"]), textarea, select').length === 1) {
                         const lbl = container.querySelector('label, legend, p, span');
                         if (lbl && lbl !== el && lbl.innerText && lbl.innerText.trim().length < 220) {
@@ -1861,6 +1883,40 @@ class CareerLinkApplierService:
                         options: options.slice(0, 300)
                     });
                 });
+
+                // Detect Dropzone.js / custom drag-and-drop upload widgets where <input type="file"> lives on document.body
+                if (!results.some(r => r.type === 'file')) {
+                    const dzTriggers = Array.from((activeRoot || document).querySelectorAll('.dz-clickable, .wpforms-uploader, [class*="dropzone" i]:not(input), [class*="file-upload" i]'));
+                    for (const dz of dzTriggers) {
+                        const r = dz.getBoundingClientRect();
+                        if (r.width < 20 || r.height < 20) continue;
+                        const wrapper = dz.closest('.wpforms-field, .field, .form-field, .form-group, div') || dz;
+                        const lblEl = wrapper.querySelector('label, legend');
+                        const dzLbl = (lblEl && lblEl.innerText.trim()) || 'Upload Resume / CV';
+                        const trigSel = buildUniqueSelector(dz.classList.contains('dz-clickable') ? dz : (dz.querySelector('.dz-clickable') || dz));
+                        const hiddenFile = (activeRoot && activeRoot.querySelector('input[type="file"]')) || document.querySelector('input[type="file"].dz-hidden-input, input[type="file"]');
+                        const fileSel = hiddenFile ? buildUniqueSelector(hiddenFile) : '';
+                        if (trigSel || fileSel) {
+                            results.push({
+                                index: results.length,
+                                selector: fileSel || trigSel,
+                                dropzone_trigger: trigSel,
+                                tag: 'input',
+                                type: 'file',
+                                name: hiddenFile?.name || 'resume',
+                                id: hiddenFile?.id || '',
+                                label: dzLbl.replace(/\\s+/g, ' ').trim(),
+                                placeholder: '',
+                                maxlength: 0,
+                                select2: false,
+                                required: true,
+                                role: '',
+                                options: [],
+                            });
+                            break;
+                        }
+                    }
+                }
                 return results;
             }"""
         )
@@ -2200,7 +2256,7 @@ class CareerLinkApplierService:
                 else:
                     value = str(notice_label_saved or "Immediate")
                 source = "availability_default"
-            elif any(k in meta for k in ["cover letter", "cover_letter", "why are you interested", "why do you want", "motivation", "about yourself", "additional information", "anything else", "tell us about"]):
+            elif any(k in meta for k in ["cover letter", "cover_letter", "why are you interested", "why do you want", "motivation", "about yourself", "additional information", "anything else", "tell us about", "your message", "cover note"]) or (ftype == "textarea" and has_word("message|note|summary|bio|introduction", lbl)):
                 value = cover_letter
                 source = "cover_letter"
             elif any(k in lbl for k in ["i agree", "own words", "read and agree", "meet in person"]):
@@ -2780,7 +2836,22 @@ class CareerLinkApplierService:
                         loc = scope.get_by_placeholder(str(f["placeholder"])).first
                     if ftype == "file":
                         if f.get("source") != "optional_file" and resume_pdf_path and os.path.exists(resume_pdf_path):
-                            await loc.set_input_files(resume_pdf_path, timeout=5000)
+                            uploaded_ok = False
+                            dz_trig = f.get("dropzone_trigger")
+                            if dz_trig:
+                                try:
+                                    async with page.expect_file_chooser(timeout=5000) as fc_info:
+                                        await page.locator(dz_trig).first.click(force=True, timeout=4000)
+                                    fc = await fc_info.value
+                                    await fc.set_files(resume_pdf_path)
+                                    await page.wait_for_timeout(2000)
+                                    uploaded_ok = True
+                                except Exception as dz_exc:
+                                    logger.debug(f"Dropzone chooser fallback to input[type=file]: {dz_exc}")
+                            if not uploaded_ok:
+                                target_file_loc = loc if await loc.count() > 0 else page.locator('input[type="file"]').first
+                                await target_file_loc.set_input_files(resume_pdf_path, timeout=5000)
+                                await page.wait_for_timeout(1200)
                             filled_count += 1
                             pdf_name = os.path.basename(resume_pdf_path)
                             logs.append({"timestamp": now_iso(), "action": "FILE_UPLOADED", "details": f"Uploaded PDF ({pdf_name}) to '{lbl}'", "status": "success"})
