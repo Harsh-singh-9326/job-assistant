@@ -817,16 +817,41 @@ class TelegramBotService:
             1 for fr in field_results
             if not str(fr.get("fill_status", "")).startswith(("SKIPPED", "FAILED"))
         )
+        msg_text_l = str(res.get("message") or "").lower()
+        stopped_on_challenge = res.get("status") != "applied" and any(
+            k in msg_text_l for k in ("captcha", "turnstile", "verification gate", "challenge")
+        )
+        if res.get("status") == "applied":
+            header = "✅ <b>Application Submitted Live!</b>"
+            next_step = "👉 Review the attached <b>.docx Audit Report</b> and confirmation screenshot above."
+        elif stopped_on_challenge:
+            header = "⚠️ <b>Form Filled — Stopped Before Submit (CAPTCHA Verification Needed)</b>"
+            next_step = (
+                "ℹ️ <i>This site uses an interactive checkbox/puzzle widget (e.g. Google reCAPTCHA / Turnstile) "
+                "instead of a plain text CAPTCHA box, so automation cannot fill or bypass it. "
+                "All other fields &amp; resume were verified cleanly in the attached DOCX &amp; screenshot — tap below to open the portal and complete the CAPTCHA + Submit in your browser.</i>"
+            )
+        else:
+            header = "📋 <b>Career Form Execution Complete (Not Yet Submitted)</b>"
+            next_step = "👉 Review the attached <b>.docx Audit Report</b> and verification screenshot above!"
+
+        kb_rows = []
+        open_url = str(res.get("url") or url or "").strip()
+        if stopped_on_challenge and open_url.startswith(("http://", "https://")):
+            kb_rows.append([{"text": "🌐 Open Career Page to Complete CAPTCHA & Submit", "url": open_url}])
+        reply_markup = {"inline_keyboard": kb_rows} if kb_rows else None
+
         self.send_message(
             chat_id,
-            f"{'✅ <b>Application Submitted Live!</b>' if res.get('status') == 'applied' else '📋 <b>Career Form Execution Complete</b>'}\n\n"
+            f"{header}\n\n"
             f"<b>Company:</b> {self._esc(res.get('company_name'))}\n"
             f"<b>Role:</b> {self._esc(res.get('job_title'))}\n"
             f"<b>Pipeline Stage:</b> {self._esc(res.get('pipeline_stage'))}\n"
             f"<b>Resume Attached:</b> {self._esc(res.get('resume_used'))}\n"
             f"<b>Fields Populated:</b> {ok_count} / {len(field_results)}\n\n"
             f"{self._esc(res.get('message'))}\n\n"
-            f"👉 Review the attached <b>.docx Audit Report</b> and verification screenshot above!"
+            f"{next_step}",
+            reply_markup=reply_markup,
         )
 
     async def process_career_link_message(
