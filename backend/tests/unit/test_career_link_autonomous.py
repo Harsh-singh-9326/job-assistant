@@ -185,3 +185,81 @@ async def test_telegram_auto_submits_by_default_and_honors_dry_prefix():
             career_url="https://ats.example.com/jobs/123",
             auto_submit=False,
         )
+
+
+@pytest.mark.asyncio
+async def test_gemini_provider_and_unknown_form_field_resolution():
+    from app.services.llm_provider import LLMProvider, llm_service
+
+    prov = LLMProvider()
+    prov.set_gemini_key("AIzaTestDummyKeyForUnitVerificationOnly1234")
+    assert prov.is_configured()
+
+    fake_resp = SimpleNamespace(
+        status_code=200,
+        json=lambda: {
+            "candidates": [{
+                "content": {"parts": [{"text": '{"answers": {"0": "1 year using AWS CloudWatch & Prometheus"}}'}]}
+            }]
+        },
+        text="ok",
+    )
+    mock_post = AsyncMock(return_value=fake_resp)
+    with patch("httpx.AsyncClient.post", mock_post):
+        out = await prov.generate_json("Question prompt", "System prompt")
+        assert out["answers"]["0"].startswith("1 year")
+        assert mock_post.call_count == 1
+        call_kwargs = mock_post.call_args.kwargs
+        assert call_kwargs["headers"]["x-goog-api-key"] == "AIzaTestDummyKeyForUnitVerificationOnly1234"
+        assert call_kwargs["json"]["generationConfig"]["responseMimeType"] == "application/json"
+
+    # Verify _ai_resolve_unknown_fields uses configured LLM to populate blank unknown boxes
+    prev_k, prev_p = llm_service.gemini_key, llm_service.provider
+    try:
+        llm_service.set_gemini_key("AIzaTestDummyKeyForUnitVerificationOnly1234")
+        dummy_u = SimpleNamespace(id="u-1", full_name="Harsh Singh", email="harsh@example.com")
+        dummy_p = SimpleNamespace(
+            location="Mumbai", phone="+91 9326707697", headline="DevOps Engineer",
+            summary="Cloud & Linux engineer", linkedin_url="", github_url="", portfolio_url="",
+            onboarding_data={}, salary_preferences={}, target_salary_min=None,
+            projects=[], experiences=[], skills=[], educations=[], certifications=[],
+        )
+        mapped = [
+            {"label": "Describe your monitoring stack?", "type": "text", "value": "", "source": "needs_input", "required": True, "options": []},
+            {"label": "Middle name", "type": "text", "value": "", "source": "profile", "required": False, "options": []},
+        ]
+        with patch.object(llm_service, "generate_json", new_callable=AsyncMock, return_value={"answers": {"0": "Prometheus and Grafana on Linux/AWS"}}):
+            resolved = await career_link_applier._ai_resolve_unknown_fields(mapped, user=dummy_u, profile=dummy_p)
+            assert resolved[0]["value"] == "Prometheus and Grafana on Linux/AWS"
+            assert resolved[0]["source"] == "gemini_ai_resolved"
+            assert resolved[1]["value"] == ""
+    finally:
+        llm_service.gemini_key = prev_k
+        llm_service.provider = prev_p
+
+
+@pytest.mark.asyncio
+async def test_cloudflare_turnstile_widget_detection_without_bypass():
+    from playwright.async_api import async_playwright
+
+    cf_html = """<!doctype html><html><body>
+      <form><input type="text" name="name"><input type="email" name="email">
+      <div class="cf-turnstile" style="width:300px;height:65px;">
+        <iframe title="Widget containing a Cloudflare security challenge" width="300" height="65"></iframe>
+        <input type="hidden" name="cf-turnstile-response" value="">
+      </div>
+      <button type="submit">Apply</button></form>
+    </body></html>"""
+    server, url = _start_local_portal(cf_html)
+    try:
+        p = await async_playwright().start()
+        browser = await p.chromium.launch(headless=True)
+        page = await browser.new_page(viewport={"width": 1280, "height": 900})
+        await page.goto(url, wait_until="domcontentloaded")
+        msg = await career_link_applier._detect_blocking_challenge(page, include_form_captcha=False, block_only_if_no_form=False)
+        assert msg and "cloudflare" in msg.lower(), f"Expected Cloudflare Turnstile challenge alert, got {msg}"
+        await browser.close()
+        await p.stop()
+    finally:
+        server.shutdown()
+        server.server_close()

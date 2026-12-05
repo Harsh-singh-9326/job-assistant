@@ -336,13 +336,11 @@ async def _try_llm_creative_email(
     evidence: Dict[str, Any],
 ) -> Optional[Tuple[str, str]]:
     """Uses external OpenAI/Anthropic LLM if configured; returns None cleanly if offline."""
-    has_openai = bool(getattr(settings, "OPENAI_API_KEY", None))
-    has_anthropic = bool(getattr(settings, "ANTHROPIC_API_KEY", None))
-    if not (has_openai or has_anthropic):
+    from app.services.llm_provider import llm_service
+    if not llm_service.is_configured():
         return None
 
     try:
-        from app.services.llm_provider import llm_service
         signature = format_signature_block(identity, role_subtitle=evidence["subtitle"])
         prompt = f"""Write a concise, genuine, role-tailored job application email (100-145 words excluding signature).
 

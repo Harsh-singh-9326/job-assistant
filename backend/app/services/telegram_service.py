@@ -823,7 +823,7 @@ class TelegramBotService:
         )
         msg_text_l = str(res.get("message") or "").lower()
         stopped_on_challenge = res.get("status") != "applied" and any(
-            k in msg_text_l for k in ("captcha", "turnstile", "verification gate", "challenge")
+            k in msg_text_l for k in ("captcha", "turnstile", "cloudflare", "verify you are human", "verification gate", "verification check", "challenge")
         )
         if res.get("status") == "applied":
             header = "✅ <b>Application Submitted Live!</b>"
@@ -970,6 +970,12 @@ class TelegramBotService:
                 fields = res.get("fields") or []
                 rec_type = res.get("recommended_resume_type", "auto")
                 target_url = res.get("url") or career_url
+                await asyncio.to_thread(
+                    self.send_message,
+                    chat_id,
+                    f"⚙️ <b>Form Inspected ({len(fields)} fields)</b> for <b>{self._esc(res.get('job_title'))}</b> @ <b>{self._esc(res.get('company_name'))}</b>\n"
+                    f"Filling all answers, attaching PDFs &amp; submitting now...",
+                )
                 self._career_drafts[draft_id] = {
                     "user_id": user.id,
                     "url": target_url,
@@ -1581,6 +1587,60 @@ class TelegramBotService:
                                                 ]]
                                             },
                                         )
+                                    continue
+
+                                # 1A2. Connect Google Gemini API key via Telegram (/setgemini <KEY>)
+                                if cmd_lower.startswith(("/setgemini", "/gemini")):
+                                    user = await self.get_user_by_chat_id(chat_id)
+                                    if not user:
+                                        self.send_message(chat_id, "🔒 Please link your account first before saving AI credentials.")
+                                        continue
+                                    parts = text.strip().split(None, 1)
+                                    raw_key = parts[1].strip() if len(parts) > 1 else ""
+                                    if not raw_key or "..." in raw_key or len(raw_key) < 20:
+                                        self.send_message(
+                                            chat_id,
+                                            "⚠️ <b>Valid Full Gemini API Key Required</b>\n\n"
+                                            "Notice keys displayed in previews ending in <code>...</code> are truncated.\n"
+                                            "In Google AI Studio, tap the <b>Copy</b> button next to your key and send:\n"
+                                            "<code>/setgemini YOUR_FULL_COPIED_KEY</code>",
+                                        )
+                                        continue
+                                    from app.services.llm_provider import llm_service
+                                    from app.config import settings as app_settings
+                                    prev_key = llm_service.gemini_key
+                                    prev_prov = llm_service.provider
+                                    llm_service.set_gemini_key(raw_key)
+                                    probe = await llm_service._call_gemini("Reply strictly with OK.", "Connectivity check.", json_mode=False)
+                                    if not probe:
+                                        llm_service.gemini_key = prev_key
+                                        llm_service.provider = prev_prov
+                                        app_settings.GEMINI_API_KEY = prev_key
+                                        self.send_message(
+                                            chat_id,
+                                            "❌ <b>Gemini Key Verification Failed</b>\n"
+                                            "Google Gemini did not accept that key. Please double-check you copied the complete key and retry <code>/setgemini ...</code>.",
+                                        )
+                                        continue
+                                    env_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), ".env")
+                                    try:
+                                        lines = []
+                                        if os.path.exists(env_path):
+                                            with open(env_path, "r", encoding="utf-8") as ef:
+                                                lines = [ln for ln in ef.read().splitlines() if not ln.startswith(("GEMINI_API_KEY=", "LLM_PROVIDER="))]
+                                        lines.append(f"LLM_PROVIDER=gemini")
+                                        lines.append(f"GEMINI_API_KEY={raw_key}")
+                                        with open(env_path, "w", encoding="utf-8") as ef:
+                                            ef.write("\n".join(lines) + "\n")
+                                    except Exception as env_err:
+                                        logger.warning(f"Could not persist GEMINI_API_KEY to .env: {env_err}")
+                                    masked = f"{raw_key[:6]}...{raw_key[-4:]}"
+                                    self.send_message(
+                                        chat_id,
+                                        f"✅ <b>Google Gemini Connected ({llm_service.gemini_model})!</b>\n"
+                                        f"Saved active key (<code>{masked}</code>).\n\n"
+                                        f"Gemini will now generate creative tailored emails, cover letters, and answer any unknown job portal screening questions automatically.",
+                                    )
                                     continue
 
                                 # 1B. Check if user requested Backdoor / Founders

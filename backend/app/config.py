@@ -40,7 +40,9 @@ class Settings(BaseSettings):
     GENERATED_RESUMES_DIR: str = os.path.join(BASE_DIR, "generated_resumes")
     
     # AI Providers
-    LLM_PROVIDER: str = Field(default="openai", env="LLM_PROVIDER") # openai, anthropic, ollama, mock
+    LLM_PROVIDER: str = Field(default="openai", env="LLM_PROVIDER") # gemini, openai, anthropic, ollama, mock
+    GEMINI_API_KEY: Optional[str] = Field(default=None, env="GEMINI_API_KEY")
+    GEMINI_MODEL: str = Field(default="gemini-2.5-flash", env="GEMINI_MODEL")
     OPENAI_API_KEY: Optional[str] = Field(default=None, env="OPENAI_API_KEY")
     OPENAI_MODEL: str = Field(default="gpt-4o-mini", env="OPENAI_MODEL")
     ANTHROPIC_API_KEY: Optional[str] = Field(default=None, env="ANTHROPIC_API_KEY")

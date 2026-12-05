@@ -573,8 +573,8 @@ class CareerLinkApplierService:
             identity=identity,
         )
 
-        # If an external LLM key is configured, generate a refined version while strictly preserving facts
-        if llm_service.openai_key or llm_service.anthropic_key:
+        # If any generative AI key (Gemini / OpenAI / Anthropic) is configured, generate a refined version while strictly preserving facts
+        if llm_service.is_configured():
             prompt = (
                 f"Write a concise, genuine 3-paragraph cover letter for {identity['full_name']} applying for "
                 f"'{job_title}' at '{company_name}'.\n"
@@ -681,22 +681,39 @@ class CareerLinkApplierService:
                         const t = (el.type || '').toLowerCase();
                         if (['hidden', 'submit', 'button', 'reset'].includes(t)) return false;
                         const m = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '')).toLowerCase();
-                        if (m.includes('captcha') || m.includes('g-recaptcha')) return false;
+                        if (m.includes('captcha') || m.includes('g-recaptcha') || m.includes('turnstile')) return false;
                         const r = el.getBoundingClientRect();
                         return r.width > 10 && r.height > 10;
                     }).length;
                     if (blockOnlyIfNoForm && fillableCount >= 2) {
                         return null;
                     }
-                    // Visible reCAPTCHA / hCaptcha / Turnstile challenge widgets
+                    // Visible reCAPTCHA / hCaptcha / Cloudflare Turnstile challenge widgets (scroll centered for screenshot clarity)
                     const iframes = Array.from(document.querySelectorAll('iframe'));
                     for (const f of iframes) {
                         const src = (f.getAttribute('src') || '').toLowerCase();
                         const titleAttr = (f.getAttribute('title') || '').toLowerCase();
+                        const idCls = ((f.id || '') + ' ' + (f.className || '')).toLowerCase();
                         const rect = f.getBoundingClientRect();
-                        const visible = rect.width > 40 && rect.height > 40;
-                        if (visible && (src.includes('hcaptcha') || src.includes('turnstile') || titleAttr.includes('recaptcha challenge'))) {
-                            return 'Interactive CAPTCHA / Turnstile challenge detected on form.';
+                        const visible = rect.width > 40 && rect.height > 20;
+                        const isCf = src.includes('challenges.cloudflare.com') || src.includes('turnstile') || titleAttr.includes('cloudflare') || idCls.includes('cf-chl');
+                        const isHc = src.includes('hcaptcha');
+                        const isRc = (titleAttr.includes('recaptcha challenge') || (src.includes('recaptcha/api2/anchor') && !titleAttr.includes('badge')));
+                        if (visible && (isCf || isHc || isRc)) {
+                            const wrap = f.closest('[class*="turnstile" i], [id*="turnstile" i], [class*="captcha" i], div') || f;
+                            wrap.scrollIntoView({ block: 'center' });
+                            if (isCf) return 'Cloudflare Turnstile human verification ("Verify you are human") detected.';
+                            if (isHc) return 'Interactive hCaptcha verification challenge detected on form.';
+                            return 'Interactive CAPTCHA / verification challenge detected on form.';
+                        }
+                    }
+                    // Also check mounted Cloudflare Turnstile token containers when iframe uses shadow DOM
+                    const cfToken = document.querySelector('input[name="cf-turnstile-response"]');
+                    if (cfToken) {
+                        const cfHost = cfToken.closest('[class*="turnstile" i], [id*="cf-" i], div') || cfToken.parentElement;
+                        if (cfHost && cfHost.getBoundingClientRect().height > 15 && !(cfToken.value || '').trim()) {
+                            cfHost.scrollIntoView({ block: 'center' });
+                            return 'Cloudflare Turnstile human verification ("Verify you are human") detected.';
                         }
                     }
                     if (includeFormCaptcha) {
@@ -2464,6 +2481,86 @@ class CareerLinkApplierService:
 
         return mapped
 
+    async def _ai_resolve_unknown_fields(
+        self,
+        mapped_fields: List[Dict[str, Any]],
+        user: User,
+        profile: UserProfile,
+        job: Optional[JobPosting] = None,
+        resume_text: str = "",
+        resume_doc: Optional[ResumeDocument] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Uses the configured Generative AI (Gemini / OpenAI / Anthropic) to answer
+        unrecognized or custom employer screening questions strictly from verified
+        candidate facts, saving human manual intervention for true blockers only.
+        """
+        if not llm_service.is_configured():
+            return mapped_fields
+
+        unknown_items = []
+        for idx, f in enumerate(mapped_fields):
+            val = str(f.get("value") or "").strip()
+            lbl = str(f.get("label") or "").strip()
+            lbl_l = lbl.lower()
+            src = str(f.get("source") or "")
+            if val or f.get("type") in ("file", "password", "radio", "checkbox"):
+                continue
+            if src == "captcha_manual" or "captcha" in lbl_l or "middle name" in lbl_l:
+                continue
+            opts = [o.get("text") or o.get("value") for o in (f.get("options") or []) if (o.get("text") or o.get("value"))][:15]
+            unknown_items.append({
+                "index": idx,
+                "label": lbl[:180],
+                "type": f.get("type", "text"),
+                "required": bool(f.get("required")),
+                "options": opts,
+            })
+
+        if not unknown_items:
+            return mapped_fields
+
+        identity = build_candidate_identity(
+            user=user,
+            profile=profile,
+            resume_doc=resume_doc,
+            experiences=list(profile.experiences or []),
+            skills=list(profile.skills or []),
+            educations=list(profile.educations or []),
+            certifications=list(profile.certifications or []),
+        )
+        prompt = (
+            f"Answer these unanswered job application form questions truthfully using ONLY the candidate's verified background below.\n\n"
+            f"TARGET ROLE: {job.title if job else 'Engineering / IT Role'} @ {job.company_name if job else 'Company'}\n"
+            f"CANDIDATE IDENTITY:\n"
+            f"- Name: {identity.get('full_name')}\n"
+            f"- Location: {identity.get('location')}\n"
+            f"- Current Role: {identity.get('current_role')} at {identity.get('current_company')}\n"
+            f"- Experience: {identity.get('years_of_experience')} years\n"
+            f"- Notice Period: {identity.get('notice_period')}\n"
+            f"- Skills: {', '.join((identity.get('skills') or [])[:15])}\n"
+            f"- Resume Excerpt: {(resume_text or '')[:1200]}\n\n"
+            f"QUESTIONS JSON:\n{json.dumps(unknown_items, ensure_ascii=False)}\n\n"
+            f"RULES:\n"
+            f"1. Keep answers crisp, accurate, and directly matching the control type (numeric for number fields, exact option string if `options` is non-empty).\n"
+            f"2. NEVER invent fake employers or certifications.\n"
+            f"3. Output strict JSON object mapping stringified question index to string answer: {{\"answers\": {{\"12\": \"...\"}}}}"
+        )
+        try:
+            res = await llm_service.generate_json(
+                prompt,
+                "You are an accurate job application assistant grounded strictly in candidate facts.",
+            )
+            ans_map = res.get("answers") if isinstance(res, dict) and isinstance(res.get("answers"), dict) else (res if isinstance(res, dict) else {})
+            for item in unknown_items:
+                k = str(item["index"])
+                if k in ans_map and str(ans_map[k] or "").strip():
+                    mapped_fields[item["index"]]["value"] = str(ans_map[k]).strip()
+                    mapped_fields[item["index"]]["source"] = "gemini_ai_resolved"
+        except Exception as exc:
+            logger.debug(f"AI form field batch resolution skipped: {exc}")
+        return mapped_fields
+
     # ------------------------------------------------------------------
     # Public Flow 1: Inspect Career URL
     # ------------------------------------------------------------------
@@ -2544,6 +2641,9 @@ class CareerLinkApplierService:
 
         mapped_fields = self._map_fields_to_profile(
             raw_fields, user, profile, job_rec, cover_letter, resume_text=resume_text, resume_doc=primary_doc
+        )
+        mapped_fields = await self._ai_resolve_unknown_fields(
+            mapped_fields, user=user, profile=profile, job=job_rec, resume_text=resume_text, resume_doc=primary_doc
         )
         shot = await self._take_screenshot(page, user.id, "inspect")
         saved_cred_after = await self.get_portal_credential(db, user.id, domain)
@@ -3007,6 +3107,7 @@ class CareerLinkApplierService:
                             if retry_click:
                                 settle_state, page_text, err_list = await _wait_for_submit_settlement()
 
+                final_challenge = await self._detect_blocking_challenge(page)
                 final_shot = await self._take_screenshot(page, active_user.id, "submitted")
                 if settle_state == "confirmed" or any(k in page_text for k in CONFIRM_PHRASES):
                     s_status = "Applied"
@@ -3014,7 +3115,7 @@ class CareerLinkApplierService:
                     msg_out = f"Live application submitted and confirmed by {active_job.company_name} ({curr_domain})!"
                     logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "APPLICATION_CONFIRMED", "details": msg_out, "status": "success"})
                 else:
-                    post_submit_challenge = await self._detect_blocking_challenge(page)
+                    post_submit_challenge = final_challenge
                     if post_submit_challenge:
                         msg_out = f"Form filled ({filled_count_val} fields), paused at verification check: {post_submit_challenge}"
                         logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "VERIFICATION_REQUIRED", "details": msg_out, "status": "warning"})
