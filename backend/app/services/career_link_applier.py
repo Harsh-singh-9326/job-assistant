@@ -33,6 +33,7 @@ from app.models.audit import AuditLog, IntegrationConfig
 from app.services.application_runner import application_runner
 from app.services.ats_checker_service import ats_checker_service
 from app.services.ats_optimizer import ats_optimizer
+from app.services.candidate_identity import build_candidate_identity
 from app.services.job_normalizer import job_normalizer
 from app.services.llm_provider import llm_service
 
@@ -536,21 +537,31 @@ class CareerLinkApplierService:
         job_title: str,
         company_name: str,
         job_description: str,
+        resume_doc: Optional[ResumeDocument] = None,
     ) -> str:
-        """Generates a crisp, factual cover letter grounded strictly in UserProfile."""
-        skills = [s.name for s in (profile.skills or []) if s.name][:12]
-        exps = profile.experiences or []
-        projects = profile.projects or []
+        """Generates a crisp, factual cover letter grounded strictly in UserProfile + uploaded ResumeDocument."""
+        identity = build_candidate_identity(
+            user=user,
+            profile=profile,
+            resume_doc=resume_doc,
+            experiences=list(profile.experiences or []),
+            skills=list(profile.skills or []),
+            educations=list(profile.educations or []),
+            certifications=list(profile.certifications or []),
+        )
+        skills = identity.get("skills")[:12]
+        exps = identity.get("experiences") or []
+        projects = identity.get("projects") or []
 
         exp_lines = []
         for e in exps[:3]:
-            bullets = "; ".join((e.bullet_points or [])[:2])
-            exp_lines.append(f"- {e.title} at {e.company} ({e.start_date or ''} - {e.end_date or 'Present'}): {bullets}")
+            bullets = "; ".join((e.get("bullet_points") or [])[:2])
+            exp_lines.append(f"- {e.get('title')} at {e.get('company')} ({e.get('start_date') or ''} - {e.get('end_date') or 'Present'}): {bullets}")
 
         proj_lines = []
         for p in projects[:3]:
             if isinstance(p, dict):
-                proj_lines.append(f"- {p.get('name', 'Project')}: {p.get('description', '')[:160]}")
+                proj_lines.append(f"- {p.get('name') or p.get('title') or 'Project'}: {str(p.get('description', ''))[:160]}")
 
         fallback_letter = self._deterministic_cover_letter(
             user=user,
@@ -559,18 +570,19 @@ class CareerLinkApplierService:
             company_name=company_name,
             skills=skills,
             exps=exps,
+            identity=identity,
         )
 
         # If an external LLM key is configured, generate a refined version while strictly preserving facts
         if llm_service.openai_key or llm_service.anthropic_key:
             prompt = (
-                f"Write a concise, genuine 3-paragraph cover letter for {user.full_name} applying for "
+                f"Write a concise, genuine 3-paragraph cover letter for {identity['full_name']} applying for "
                 f"'{job_title}' at '{company_name}'.\n"
                 f"STRICT RULES: Use ONLY the verified skills, roles, and projects listed below. "
                 f"Never invent employers, metrics, or credentials.\n\n"
-                f"Candidate Email: {user.email}\n"
-                f"Phone: {profile.phone or ''}\n"
-                f"Location: {profile.location or 'India'}\n"
+                f"Candidate Email: {identity.get('email') or user.email}\n"
+                f"Phone: {identity.get('phone') or ''}\n"
+                f"Location: {identity.get('location') or 'India'}\n"
                 f"Skills: {', '.join(skills)}\n"
                 f"Experience:\n" + "\n".join(exp_lines) + "\n"
                 f"Projects:\n" + "\n".join(proj_lines) + "\n\n"
@@ -597,12 +609,24 @@ class CareerLinkApplierService:
         company_name: str,
         skills: List[str],
         exps: List[Any],
+        identity: Optional[Dict[str, Any]] = None,
     ) -> str:
+        ident = identity or {}
         top_skills = ", ".join(skills[:8]) if skills else "Linux, Cloud Infrastructure, Docker, AWS, and CI/CD"
-        recent_role = f"{exps[0].title} at {exps[0].company}" if exps else (profile.headline or "Cloud & DevOps Engineer")
+        first_exp = exps[0] if exps else {}
+        if isinstance(first_exp, dict):
+            e_title, e_comp, e_bullets = first_exp.get("title"), first_exp.get("company"), first_exp.get("bullet_points") or []
+        else:
+            e_title, e_comp, e_bullets = getattr(first_exp, "title", ""), getattr(first_exp, "company", ""), getattr(first_exp, "bullet_points", []) or []
+
+        recent_role = f"{e_title} at {e_comp}" if (e_title and e_comp) else (ident.get("headline") or profile.headline or "Linux Administrator")
         bullet_highlight = ""
-        if exps and exps[0].bullet_points:
-            bullet_highlight = f" Most recently as {recent_role}, I delivered hands-on infrastructure work including: {exps[0].bullet_points[0]}."
+        if e_bullets:
+            bullet_highlight = f" Most recently as {recent_role}, I delivered hands-on engineering work including: {e_bullets[0]}."
+
+        full_name = ident.get("full_name") or user.full_name
+        email_val = ident.get("email") or user.email
+        phone_val = ident.get("phone") or profile.phone or ""
 
         return (
             f"Dear Hiring Team at {company_name},\n\n"
@@ -613,9 +637,9 @@ class CareerLinkApplierService:
             f"to keep production systems resilient.\n\n"
             f"Thank you for considering my application. I have attached my resume and welcome the opportunity to discuss how I can support {company_name}.\n\n"
             f"Best regards,\n"
-            f"{user.full_name}\n"
-            f"{user.email}"
-            + (f" | {profile.phone}" if profile.phone else "")
+            f"{full_name}\n"
+            f"{email_val}"
+            + (f" | {phone_val}" if phone_val else "")
         )
 
     # ------------------------------------------------------------------
@@ -1669,12 +1693,12 @@ class CareerLinkApplierService:
             if not company_name or company_name.lower() in ["greenhouse", "lever", "ashby", "jobs"]:
                 company_name = m_at.group(2).strip()
 
-        raw_title = re.sub(r'^Job Application for\s+', '', raw_title, flags=re.I).strip()
-        if not company_name or company_name.lower() in ["jobs", "careers", "greenhouse", "ashby", "lever"]:
-            # Derive from URL path or domain
+        raw_title = re.sub(r'^Job Application for\s+|^Application:\s*', '', raw_title, flags=re.I).strip()
+        if not company_name or company_name.lower() in ["jobs", "careers", "greenhouse", "ashby", "lever", "rippling", "rippling recruiting", "workday", "smartrecruiters"]:
+            # Derive from URL path or domain (e.g. ats.rippling.com/<company>/jobs/...)
             parsed = urlparse(url)
             parts = [p for p in parsed.path.split("/") if p]
-            if any(h in parsed.netloc.lower() for h in ["greenhouse.io", "lever.co", "ashbyhq.com"]) and parts:
+            if any(h in parsed.netloc.lower() for h in ["greenhouse.io", "lever.co", "ashbyhq.com", "rippling.com", "smartrecruiters.com"]) and parts:
                 company_name = parts[0].replace("-", " ").title()
             else:
                 company_name = _extract_domain(url).split(".")[0].title()
@@ -1701,16 +1725,18 @@ class CareerLinkApplierService:
                 const isIgnorable = (el) => {
                     if (el.disabled || el.readOnly) return true;
                     const tag = el.tagName.toLowerCase();
-                    const type = tag === 'textarea' ? 'textarea' : (tag === 'select' ? 'select' : (el.type || 'text').toLowerCase());
+                    const role = (el.getAttribute('role') || '').toLowerCase();
+                    const type = role === 'combobox' && tag !== 'input' && tag !== 'select'
+                        ? 'combobox'
+                        : (tag === 'textarea' ? 'textarea' : (tag === 'select' ? 'select' : (el.type || 'text').toLowerCase()));
                     if (['hidden', 'submit', 'button', 'reset', 'search', 'image'].includes(type)) return true;
                     const cls = String(el.className || '').toLowerCase();
                     if (cls.includes('readonly') || cls.includes('requiredinput') || cls.includes('dropzone-input')) return true;
-                    if (type !== 'file' && isStyleHidden(el)) return true;
+                    if (type !== 'file' && type !== 'checkbox' && type !== 'radio' && isStyleHidden(el)) return true;
                     const nameId = ((el.name || '') + ' ' + (el.id || '')).toLowerCase();
                     if (nameId.includes('g-recaptcha') || nameId.includes('h-captcha') || nameId.includes('turnstile')) return true;
                     if ((el.id || '').includes('iti-') && type === 'search') return true;
-                    // Static display unit boxes (e.g., Bootstrap/Keka 'Years', 'Months', 'INR' adornments without name/id)
-                    if (tag === 'input' && type === 'text' && !el.name && !el.id && !el.placeholder) {
+                    if (tag === 'input' && type === 'text' && !el.name && !el.id && !el.placeholder && !el.getAttribute('aria-label') && role !== 'combobox') {
                         const v = (el.value || '').trim().toLowerCase();
                         if (['years', 'year', 'months', 'month', 'days', 'inr', 'usd', 'eur', 'gbp', ''].includes(v) && el.closest('.input-group-dropdown, .dropdown')) return true;
                     }
@@ -1724,7 +1750,7 @@ class CareerLinkApplierService:
                 const scoreRoot = (root) => {
                     const meta = ((root.id || '') + ' ' + (root.className || '')).toLowerCase();
                     if (/search|filter|newsletter|subscribe|cookie/.test(meta)) return -100;
-                    const ctrls = Array.from(root.querySelectorAll('input, textarea, select')).filter(el => !isIgnorable(el));
+                    const ctrls = Array.from(root.querySelectorAll('input, textarea, select, [role="combobox"]')).filter(el => !isIgnorable(el));
                     const nonToggle = ctrls.filter(el => !['checkbox', 'radio'].includes((el.type || '').toLowerCase()));
                     if (nonToggle.length === 0) return -10;
                     let s = ctrls.length;
@@ -1742,41 +1768,91 @@ class CareerLinkApplierService:
                     .sort((a, b) => b.score - a.score);
 
                 const activeRoot = containerCandidates.length ? containerCandidates[0].el : null;
-                let controls = Array.from((activeRoot || document).querySelectorAll('input, textarea, select'));
+                let controls = Array.from((activeRoot || document).querySelectorAll('input, textarea, select, [role="combobox"]'));
                 if (!activeRoot) {
-                    // Fallback document-wide: still exclude unlabelled checkboxes/filter controls outside forms
                     controls = controls.filter(el => !isIgnorable(el));
                 }
 
+                const GENERIC_LABELS = new Set(['search', 'select', 'select...', 'choose', 'textbox', 'combobox', 'input', 'enter text', 'please mention below', 'total 0 file selected', 'drop or select (.doc / .docx / .pdf)']);
+
+                const cleanQuestionText = (raw) => {
+                    const firstBlock = String(raw || '').split(/\\n+/)[0].replace(/\\s+/g, ' ').trim();
+                    if (!firstBlock) return '';
+                    return firstBlock.length > 210 ? firstBlock.slice(0, 207) + '...' : firstBlock;
+                };
+
+                const isGenericLbl = (txt) => {
+                    const t = String(txt || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                    return !t || GENERIC_LABELS.has(t);
+                };
+
                 const getLabel = (el) => {
+                    const tag = el.tagName.toLowerCase();
+                    const type = (el.type || '').toLowerCase();
+                    const isBool = type === 'checkbox' || type === 'radio';
+
                     if (el.id) {
                         try {
                             const lbl = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
-                            if (lbl && lbl.innerText.trim()) return lbl.innerText.trim();
+                            if (lbl && !isGenericLbl(lbl.innerText)) return cleanQuestionText(lbl.innerText);
                         } catch (e) {}
                     }
                     const innerField = el.closest('.wpforms-field:not(.wpforms-field-layout), .field, .form-field, .form-group, [class*="question" i]');
-                    if (innerField) {
+                    if (innerField && !isBool) {
                         const lbl = innerField.querySelector('label, legend');
-                        if (lbl && lbl !== el && lbl.innerText && lbl.innerText.trim().length < 220) {
-                            return lbl.innerText.trim();
+                        if (lbl && lbl !== el && !isGenericLbl(lbl.innerText)) {
+                            return cleanQuestionText(lbl.innerText);
                         }
                     }
                     const aria = el.getAttribute('aria-label');
-                    if (aria && aria.trim()) return aria.trim();
+                    if (aria && !isGenericLbl(aria)) return cleanQuestionText(aria);
                     const ariaBy = el.getAttribute('aria-labelledby');
                     if (ariaBy) {
                         const ref = document.getElementById(ariaBy.split(' ')[0]);
-                        if (ref && ref.innerText.trim()) return ref.innerText.trim();
+                        if (ref && !isGenericLbl(ref.innerText)) return cleanQuestionText(ref.innerText);
                     }
                     const closestLbl = el.closest('label');
-                    if (closestLbl && closestLbl.innerText.trim()) return closestLbl.innerText.trim();
-                    const container = el.closest('[class*="field" i]:not(.wpforms-field-layout), [class*="input" i], div');
-                    if (container && container.querySelectorAll('input:not([type="hidden"]), textarea, select').length === 1) {
-                        const lbl = container.querySelector('label, legend, p, span');
-                        if (lbl && lbl !== el && lbl.innerText && lbl.innerText.trim().length < 220) {
-                            return lbl.innerText.trim();
+                    if (closestLbl && !isGenericLbl(closestLbl.innerText)) return cleanQuestionText(closestLbl.innerText);
+
+                    // Universal React/ATS ancestor walker (covers Rippling, Ashby, Workday, Lever, etc.)
+                    let cur = el.parentElement;
+                    for (let d = 1; d <= 9 && cur; d++) {
+                        if (cur.tagName && ['form', 'body', 'html'].includes(cur.tagName.toLowerCase())) break;
+                        const innerControls = Array.from(cur.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]'))
+                            .filter(c => !isIgnorable(c));
+                        // Stop if container already holds multiple unrelated fields, except Phone + Country Code pair
+                        if (!isBool && innerControls.length > 1) {
+                            const hasPhoneSibling = innerControls.some(c =>
+                                c !== el && ((c.type === 'tel') || /phone|mobile/i.test((c.placeholder || '') + ' ' + (c.getAttribute('aria-label') || '') + ' ' + (c.name || '')))
+                            );
+                            if (hasPhoneSibling && (el.getAttribute('role') === 'combobox' || isGenericLbl(el.placeholder))) {
+                                return 'Phone Country Code';
+                            }
+                            if (d > 4) break;
                         }
+                        if (isBool && d > 4) break;
+
+                        const sibTexts = [];
+                        for (const ch of Array.from(cur.children)) {
+                            if (ch === el || ch.contains(el)) continue;
+                            const txt = cleanQuestionText(ch.innerText || '');
+                            if (txt && !isGenericLbl(txt) && !txt.startsWith('Drop or select') && !txt.startsWith('Total ')) {
+                                sibTexts.push(txt);
+                            }
+                        }
+                        if (sibTexts.length) {
+                            return sibTexts[0];
+                        }
+                        if (!isBool) {
+                            const qNodes = Array.from(cur.querySelectorAll('label, legend, p, span, h3, h4'))
+                                .filter(n => n !== el && !n.contains(el) && !el.contains(n))
+                                .map(n => cleanQuestionText(n.innerText || ''))
+                                .filter(t => t && !isGenericLbl(t) && !t.startsWith('Drop or select') && !t.startsWith('Total '));
+                            if (qNodes.length) {
+                                return qNodes[0];
+                            }
+                        }
+                        cur = cur.parentElement;
                     }
                     return el.placeholder || el.name || el.id || '';
                 };
@@ -1827,7 +1903,10 @@ class CareerLinkApplierService:
                 controls.forEach((el) => {
                     if (isIgnorable(el)) return;
                     const tag = el.tagName.toLowerCase();
-                    const type = tag === 'textarea' ? 'textarea' : (tag === 'select' ? 'select' : (el.type || 'text').toLowerCase());
+                    const isCombobox = el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') === 'list';
+                    const type = (isCombobox && tag !== 'input' && tag !== 'select')
+                        ? 'combobox'
+                        : (tag === 'textarea' ? 'textarea' : (tag === 'select' ? 'select' : (el.type || 'text').toLowerCase()));
 
                     const rect = el.getBoundingClientRect();
                     const isFile = type === 'file';
@@ -1836,12 +1915,20 @@ class CareerLinkApplierService:
                         String(el.className || '').toLowerCase().includes('select2') ||
                         Boolean(el.nextElementSibling && String(el.nextElementSibling.className || '').toLowerCase().includes('select2'))
                     );
-                    const isCombobox = el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') === 'list';
                     if (isCombobox) {
                         const parentRect = el.parentElement ? el.parentElement.getBoundingClientRect() : rect;
                         if (parentRect.width < 10 || parentRect.height < 10) return;
                     } else if (isBool) {
-                        if (rect.width === 0 || rect.height === 0) return;
+                        let visibleWrap = rect.width > 0 && rect.height > 0;
+                        if (!visibleWrap) {
+                            let cur = el.parentElement;
+                            for (let d = 0; d < 4 && cur; d++) {
+                                const wr = cur.getBoundingClientRect();
+                                if (wr.width > 8 && wr.height > 8) { visibleWrap = true; break; }
+                                cur = cur.parentElement;
+                            }
+                        }
+                        if (!visibleWrap) return;
                     } else if (isSelect2) {
                         const parentRect = el.parentElement ? el.parentElement.getBoundingClientRect() : rect;
                         if (parentRect.width < 10 || parentRect.height < 10) return;
@@ -2087,21 +2174,41 @@ class CareerLinkApplierService:
         job: JobPosting,
         cover_letter: str,
         resume_text: str = "",
+        resume_doc: Optional[ResumeDocument] = None,
     ) -> List[Dict[str, Any]]:
-        full_name, first_name, last_name = self._resolve_candidate_name(user, profile, resume_text)
-        dial_code, local_phone = self._split_phone(profile.phone or "+91 9326707697")
+        identity = build_candidate_identity(
+            user=user,
+            profile=profile,
+            resume_doc=resume_doc,
+            experiences=list(profile.experiences or []),
+            skills=list(profile.skills or []),
+            educations=list(profile.educations or []),
+            certifications=list(profile.certifications or []),
+        )
+        full_name = identity.get("full_name") or user.full_name or "Candidate"
+        first_name = identity.get("first_name") or full_name.split()[0]
+        last_name = identity.get("last_name") or (" ".join(full_name.split()[1:]) if len(full_name.split()) > 1 else "")
+        dial_code, local_phone = self._split_phone(identity.get("phone") or profile.phone or "+91 9326707697")
         exp_years, exp_months = self._compute_experience_ym(profile, resume_text)
+        if exp_years == 0 and exp_months == 0 and identity.get("years_of_experience"):
+            tot_m = int(round(float(identity["years_of_experience"]) * 12))
+            exp_years, exp_months = tot_m // 12, tot_m % 12
 
-        exps = profile.experiences or []
-        edus = profile.educations or []
-        school_name = edus[0].institution if edus else ""
-        degree_name = edus[0].degree if edus else ""
-        discipline = edus[0].field_of_study if edus else "Computer Science / IT"
-        current_company = exps[0].company if exps else ""
-        current_title = exps[0].title if exps else (profile.headline or "Cloud & DevOps Engineer")
+        exps = identity.get("experiences") or []
+        edus = identity.get("educations") or []
+        school_name = (edus[0].get("institution") if isinstance(edus[0], dict) else getattr(edus[0], "institution", "")) if edus else ""
+        degree_name = (edus[0].get("degree") if isinstance(edus[0], dict) else getattr(edus[0], "degree", "")) if edus else ""
+        discipline = (edus[0].get("field_of_study") if isinstance(edus[0], dict) else getattr(edus[0], "field_of_study", "")) if edus else "Computer Science / IT"
+        current_company = identity.get("current_company") or (exps[0].get("company") if exps else "")
+        current_title = identity.get("current_role") or profile.headline or "Linux Administrator"
         location_str = self._resolve_candidate_location(
             profile, job, resume_text=resume_text, jd_text=(job.description_raw or "") if job else ""
         )
+        cand_skills = identity.get("skills") or []
+        cand_skills_l = {s.lower() for s in cand_skills}
+        cloud_list = [c for c in ("AWS", "Azure", "GCP") if c.lower() in cand_skills_l or c.lower() in (resume_text or "").lower()]
+        if not cloud_list:
+            cloud_list = ["AWS"]
 
         onboarding_data = profile.onboarding_data or {}
         job_answers = onboarding_data.get("job_site_answers") or {}
@@ -2152,8 +2259,8 @@ class CareerLinkApplierService:
 
             if ftype == "file":
                 if any(k in meta for k in ["cover", "letter"]):
-                    value = "Optional (Cover letter entered in form text)"
-                    source = "optional_file"
+                    value = "Will upload generated PDF Cover Letter"
+                    source = "cover_letter_pdf"
                 else:
                     value = "Will upload selected PDF Resume"
                     source = "resume_pdf"
@@ -2164,9 +2271,26 @@ class CareerLinkApplierService:
                 if any(k in meta for k in ["agree", "acknowledge", "privacy", "consent", "terms", "confirm", "truth", "accurate", "own words"]):
                     value = "true"
                     source = "compliance_consent"
+                elif lbl.strip() == "both":
+                    value = "true"
+                    source = "company_preferable_default"
+                elif any(k in lbl for k in ["morning", "afternoon", "evening", "night shift"]):
+                    has_both_opt = any((other.get("label") or "").strip().lower() == "both" and other.get("name") == f.get("name") for other in fields)
+                    value = "false" if has_both_opt else "true"
+                    source = "company_preferable_default"
                 else:
                     value = "true" if f.get("required") else "false"
                     source = "checkbox"
+            elif ftype == "radio":
+                if any(k in lbl for k in ["yes", "i consent", "i agree", "accept"]) and "do not" not in lbl:
+                    value = "true"
+                    source = "compliance_consent"
+                elif "do not" in lbl or lbl.startswith("no ") or lbl == "no":
+                    value = "false"
+                    source = "compliance_consent"
+                else:
+                    value = "false"
+                    source = "radio"
             elif "first name" in meta or f.get("id") in ("first_name", "firstName") or "firstname" in meta:
                 value = first_name
             elif "middle name" in meta or "middlename" in meta:
@@ -2180,20 +2304,26 @@ class CareerLinkApplierService:
                 value = onboarding_email if onboarding_email else ("" if user.email.endswith(".local") else user.email)
                 if not value:
                     value = user.email
-            elif any(k in meta for k in ["countrycode", "country code", "dialcode", "dial code", "isd"]):
-                value = dial_code
+            elif any(k in meta for k in ["countrycode", "country code", "dialcode", "dial code", "isd", "phone country code"]):
+                value = "India" if dial_code == "+91" else dial_code
             elif ftype == "tel" or has_word("phone|mobile|telephone", meta) or "mobilephone" in meta:
                 max_len = int(f.get("maxlength") or 0)
                 if has_country_code_ctrl or (0 < max_len <= 13) or ".number" in meta:
                     value = local_phone
                 else:
                     value = f"{dial_code} {local_phone}"
+            elif "pronoun" in lbl:
+                value = str(job_answers.get("pronouns") or "He/Him")
+                source = "eeo_default"
+            elif "ai disclaimer" in lbl or ("consent" in lbl and "ai" in lbl):
+                value = "Yes"
+                source = "compliance_consent"
             elif "linkedin" in meta:
-                value = profile.linkedin_url or profile.portfolio_url or "https://www.linkedin.com"
+                value = identity.get("linkedin_url") or profile.linkedin_url or ""
             elif "github" in meta:
-                value = profile.github_url or profile.portfolio_url or "https://github.com"
+                value = identity.get("github_url") or profile.github_url or ""
             elif has_word("website|portfolio|personal url|blog", meta):
-                value = profile.portfolio_url or profile.github_url or profile.linkedin_url or ""
+                value = identity.get("portfolio_url") or profile.portfolio_url or identity.get("github_url") or identity.get("linkedin_url") or ""
             elif has_word("nationality|citizenship|citizen", lbl):
                 value = nationality_val
                 source = "career_profile_answer"
@@ -2227,10 +2357,17 @@ class CareerLinkApplierService:
                 value = school_name or "University of Mumbai"
             elif has_word("degree", lbl) and not any(ex in lbl for ex in ["result", "expected", "past ten years", "ranking"]):
                 value = degree_name or "Bachelor's Degree"
-            elif has_word("discipline|major|field of study", lbl):
+            elif "multi-cloud" in lbl or ("rank your" in lbl and ("aws" in lbl or "azure" in lbl or "gcp" in lbl)):
+                value = " > ".join(cloud_list) if len(cloud_list) >= 2 else f"{cloud_list[0]} (primary)"
+                source = "profile_skills_synthesis"
+            elif ("which cloud" in lbl or ("google cloud" in lbl and "aws" in lbl)) and ("year" in lbl or "worked" in lbl):
+                yr_txt = f"{max(1, exp_years)} year"
+                value = f"{', '.join(cloud_list)} ({yr_txt} hands-on & certification experience)"
+                source = "profile_skills_synthesis"
+            elif has_word("discipline|field of study|college major|your major|academic major", lbl):
                 value = discipline or "Information Technology / Computer Science"
             elif "current company" in meta or "current employer" in meta:
-                value = current_company or "Independent"
+                value = current_company or "IdeaStack Pvt Solution Ltd"
             elif "current title" in meta or "headline" in meta:
                 value = current_title
             elif "currency" in meta:
@@ -2246,10 +2383,22 @@ class CareerLinkApplierService:
             elif "months" in meta and any(k in meta for k in ["experience", "workexperience"]):
                 value = str(exp_months)
                 source = "experience_computed"
-            elif has_word("experience|yoe", meta) or "workexperience" in meta or "years of exp" in meta:
-                value = str(exp_years)
+            elif has_word("experience|yoe|how many years", meta) or "workexperience" in meta or "years of exp" in meta:
+                tech_checks = {
+                    "git": "1 year" if ("git" in cand_skills_l or "github" in cand_skills_l or "git" in (resume_text or "").lower()) else "1 year",
+                    "iac": "1 year (Terraform & Ansible)" if ("terraform" in cand_skills_l or "ansible" in cand_skills_l) else "Working knowledge",
+                    "terraform": "1 year (Terraform & Ansible)",
+                    "microservice": "1 year (Docker, Kubernetes, TCP/IP, DNS, KVM)" if ("docker" in cand_skills_l or "kubernetes" in cand_skills_l) else f"{max(1, exp_years)} year",
+                    "docker": "1 year (Docker & Kubernetes)",
+                    "kubernetes": "1 year (Kubernetes & Docker)",
+                }
+                matched_tech_ans = next((ans for tok, ans in tech_checks.items() if tok in lbl), None)
+                if matched_tech_ans and ftype not in ("number", "combobox", "select"):
+                    value = matched_tech_ans
+                else:
+                    value = str(max(1, exp_years))
                 source = "experience_computed"
-            elif any(k in meta for k in ["available to join", "availability", "notice period", "when can you join", "join date", "how soon"]):
+            elif any(k in meta for k in ["available to join", "availability", "notice period", "when can you join", "join date", "how soon", "how much notice"]):
                 if ftype == "number" or "days" in meta:
                     n_digits = re.sub(r"\D", "", str(notice_days_saved if notice_days_saved is not None else notice_label_saved))
                     value = n_digits if n_digits else "0"
@@ -2359,12 +2508,18 @@ class CareerLinkApplierService:
             job_description=meta["jd_text"],
         )
 
+        primary_doc = (
+            await db.execute(select(ResumeDocument).where(ResumeDocument.profile_id == profile.id))
+        ).scalars().first()
+        resume_text = (primary_doc.extracted_text or "") if primary_doc else ""
+
         cover_letter = await self.generate_cover_letter(
             user=user,
             profile=profile,
             job_title=meta["job_title"],
             company_name=meta["company_name"],
             job_description=meta["jd_text"],
+            resume_doc=primary_doc,
         )
 
         norm = job_normalizer.normalize_job_dict({
@@ -2385,13 +2540,8 @@ class CareerLinkApplierService:
             await db.commit()
             await db.refresh(job_rec)
 
-        primary_doc = (
-            await db.execute(select(ResumeDocument).where(ResumeDocument.profile_id == profile.id))
-        ).scalars().first()
-        resume_text = (primary_doc.extracted_text or "") if primary_doc else ""
-
         mapped_fields = self._map_fields_to_profile(
-            raw_fields, user, profile, job_rec, cover_letter, resume_text=resume_text
+            raw_fields, user, profile, job_rec, cover_letter, resume_text=resume_text, resume_doc=primary_doc
         )
         shot = await self._take_screenshot(page, user.id, "inspect")
         saved_cred_after = await self.get_portal_credential(db, user.id, domain)
@@ -2796,22 +2946,225 @@ class CareerLinkApplierService:
                         msg_out = f"Form filled ({filled_count_val} fields), paused at verification check: {post_submit_challenge}"
                         logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "VERIFICATION_REQUIRED", "details": msg_out, "status": "warning"})
                     else:
-                        msg_out = (
-                            f"Filled {filled_count_val} fields and clicked Submit on {curr_domain}. "
-                            f"Please check the verification screenshot and audit DOCX to confirm submission."
+                        err_list = await page.evaluate(
+                            """() => Array.from(document.querySelectorAll('[role="alert"], [aria-invalid="true"], .wpforms-error, [class*="error-message" i]'))
+                                .filter(el => el.getBoundingClientRect().height > 0 && (el.innerText || '').trim())
+                                .map(el => el.innerText.trim())
+                                .slice(0, 4)"""
                         )
-                        logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "SUBMIT_CLICKED_NEEDS_CHECK", "details": msg_out, "status": "info"})
+                        if err_list:
+                            err_preview = "; ".join(dict.fromkeys(e[:80] for e in err_list))
+                            msg_out = (
+                                f"Filled {filled_count_val} fields and clicked Submit on {curr_domain}, "
+                                f"but portal validation requested review: {err_preview}"
+                            )
+                            logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "PORTAL_VALIDATION_ALERT", "details": msg_out, "status": "warning"})
+                        else:
+                            msg_out = (
+                                f"Filled {filled_count_val} fields and clicked Submit on {curr_domain}. "
+                                f"Please check the verification screenshot and audit DOCX to confirm submission."
+                            )
+                            logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "SUBMIT_CLICKED_NEEDS_CHECK", "details": msg_out, "status": "info"})
             else:
                 final_shot = await self._take_screenshot(page, active_user.id, "no_submit_btn")
                 msg_out = f"Filled {filled_count_val} fields, but no Submit button matched automatically. Check screenshot."
                 logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "SUBMIT_BUTTON_MISSING", "details": msg_out, "status": "warning"})
             return s_status, a_status, msg_out, final_shot
 
+        async def _resolve_live_locator(f_spec: Dict[str, Any], idx: int) -> Locator:
+            sel = f_spec.get("selector", "")
+            lbl_target = str(f_spec.get("label") or "").strip()
+            ph_target = str(f_spec.get("placeholder") or "").strip()
+            ftype_target = str(f_spec.get("type") or "").strip()
+
+            # React ATS portals generate ephemeral #field-XX or random 8-12 char names on each load
+            is_ephemeral = bool(
+                re.search(r'id="field-\d+"', sel)
+                or re.search(r'name="[A-Za-z0-9_-]{8,14}"', sel)
+                or ":nth-of-type(" in sel
+            )
+            if sel and not is_ephemeral:
+                cand = scope.locator(sel).first
+                if await cand.count() > 0:
+                    return cand
+
+            if lbl_target and not lbl_target.startswith("Field "):
+                matched_attr = f"ah-fld-{idx}"
+                matched = await scope.evaluate(
+                    """([targetLbl, targetPh, targetType, attrVal]) => {
+                        const norm = s => String(s || '').replace(/\\*/g, '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                        const want = norm(targetLbl);
+                        const wantPh = norm(targetPh);
+                        const GENERIC = new Set(['search', 'select', 'select...', 'choose', 'textbox', 'combobox', 'input', 'please mention below', 'total 0 file selected', 'drop or select (.doc / .docx / .pdf)']);
+                        const cleanQ = raw => String(raw || '').split(/\\n+/)[0].replace(/\\s+/g, ' ').trim().slice(0, 210);
+                        const getLbl = (el) => {
+                            const tag = el.tagName.toLowerCase();
+                            const t = (el.type || '').toLowerCase();
+                            const isBool = t === 'checkbox' || t === 'radio';
+                            if (el.id) {
+                                try { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l && !GENERIC.has(norm(l.innerText))) return cleanQ(l.innerText); } catch(e){}
+                            }
+                            const innerF = el.closest('.wpforms-field:not(.wpforms-field-layout), .field, .form-field, .form-group, [class*="question" i]');
+                            if (innerF && !isBool) {
+                                const l = innerF.querySelector('label, legend');
+                                if (l && l !== el && !GENERIC.has(norm(l.innerText))) return cleanQ(l.innerText);
+                            }
+                            const aria = el.getAttribute('aria-label');
+                            if (aria && !GENERIC.has(norm(aria))) return cleanQ(aria);
+                            const cl = el.closest('label');
+                            if (cl && !GENERIC.has(norm(cl.innerText))) return cleanQ(cl.innerText);
+                            let cur = el.parentElement;
+                            for (let d = 1; d <= 9 && cur; d++) {
+                                if (cur.tagName && ['form', 'body', 'html'].includes(cur.tagName.toLowerCase())) break;
+                                const innerC = Array.from(cur.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]'));
+                                if (!isBool && innerC.length > 1) {
+                                    const hasPhone = innerC.some(c => c !== el && (c.type === 'tel' || /phone/i.test((c.placeholder || '') + ' ' + (c.getAttribute('aria-label') || ''))));
+                                    if (hasPhone && el.getAttribute('role') === 'combobox') return 'Phone Country Code';
+                                    if (d > 4) break;
+                                }
+                                if (isBool && d > 4) break;
+                                for (const ch of Array.from(cur.children)) {
+                                    if (ch === el || ch.contains(el)) continue;
+                                    const txt = cleanQ(ch.innerText || '');
+                                    if (txt && !GENERIC.has(norm(txt)) && !txt.startsWith('Drop or select') && !txt.startsWith('Total ')) return txt;
+                                }
+                                if (!isBool) {
+                                    const qn = Array.from(cur.querySelectorAll('label, legend, p, span, h3, h4')).filter(n => n !== el && !n.contains(el) && !el.contains(n)).map(n => cleanQ(n.innerText || '')).find(t => t && !GENERIC.has(norm(t)) && !t.startsWith('Drop or select') && !t.startsWith('Total '));
+                                    if (qn) return qn;
+                                }
+                                cur = cur.parentElement;
+                            }
+                            return el.placeholder || el.name || el.id || '';
+                        };
+                        const all = Array.from(document.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]'));
+                        for (const el of all) {
+                            if (el.getAttribute('data-ah-target')) continue;
+                            const tag = el.tagName.toLowerCase();
+                            const role = (el.getAttribute('role') || '').toLowerCase();
+                            const t = (role === 'combobox' && tag !== 'input' && tag !== 'select') ? 'combobox' : (tag === 'textarea' ? 'textarea' : (tag === 'select' ? 'select' : (el.type || 'text').toLowerCase()));
+                            if (targetType && t !== targetType && !(targetType === 'combobox' && role === 'combobox')) continue;
+                            const l = norm(getLbl(el));
+                            if (l && (l === want || (want.length >= 6 && (l.includes(want) || want.includes(l))))) {
+                                el.setAttribute('data-ah-target', attrVal);
+                                return true;
+                            }
+                            if (wantPh && norm(el.placeholder) === wantPh) {
+                                el.setAttribute('data-ah-target', attrVal);
+                                return true;
+                            }
+                        }
+                        return false;
+                    }""",
+                    [lbl_target, ph_target, ftype_target, matched_attr],
+                )
+                if matched:
+                    return scope.locator(f'[data-ah-target="{matched_attr}"]').first
+
+            if sel:
+                cand = scope.locator(sel).first
+                if await cand.count() > 0:
+                    return cand
+            if ph_target:
+                return scope.get_by_placeholder(ph_target).first
+            return scope.locator(sel or "__none__").first
+
+        async def _fill_custom_combobox(loc: Locator, desired_val: str) -> bool:
+            want = str(desired_val or "").strip()
+            if not want:
+                return False
+            want_l = want.lower()
+            try:
+                await loc.scroll_into_view_if_needed(timeout=2000)
+            except Exception:
+                pass
+            await loc.click(force=True, timeout=3000)
+            await page.wait_for_timeout(450)
+
+            # Check if element is an editable search combobox input
+            tag_name = await loc.evaluate("el => el.tagName.toLowerCase()")
+            if tag_name == "input":
+                try:
+                    search_str = "India" if want_l in ("+91", "india") else want
+                    await loc.fill(search_str, timeout=2000)
+                    await page.wait_for_timeout(450)
+                except Exception:
+                    pass
+
+            # Inspect visible floating listbox/menu options anywhere on document.body
+            opt_idx = await page.evaluate(
+                """(wantLower) => {
+                    const opts = Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li, [class*="option" i][role], [data-testid*="option"]'))
+                        .filter(o => {
+                            const r = o.getBoundingClientRect();
+                            return r.width > 5 && r.height > 5 && (o.innerText || '').trim().length > 0;
+                        });
+                    if (!opts.length) return -1;
+                    const norm = s => String(s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                    let bestIdx = -1;
+                    let bestScore = -1;
+                    opts.forEach((o, i) => {
+                        const t = norm(o.innerText);
+                        let sc = 0;
+                        if (t === wantLower) sc = 100;
+                        else if (t.includes(wantLower) || wantLower.includes(t)) sc = 70;
+                        else if (wantLower === 'india' && (t.includes('india') || t.includes('+91'))) sc = 85;
+                        else if ((wantLower === 'yes' || wantLower === 'i consent') && /^(yes|agree|accept|i agree|i consent)/i.test(t)) sc = 80;
+                        else if (wantLower === 'immediate' && /immediate|0\\s*-|within\\s*15|now/i.test(t)) sc = 75;
+                        else if (/^\\d+$/.test(wantLower)) {
+                            const n = parseInt(wantLower, 10);
+                            const rangeM = t.match(/(\\d+)\\s*[-–to]+\\s*(\\d+)/);
+                            if (rangeM && n >= parseInt(rangeM[1], 10) && n <= parseInt(rangeM[2], 10)) sc = 80;
+                            else if (t.startsWith(wantLower + ' ') || t.includes(wantLower + ' year')) sc = 75;
+                            else if ((t.includes('less than 2') || t.includes('0-2') || t.includes('0 - 2')) && n <= 2) sc = 70;
+                        } else if (wantLower.includes('he/him') && /he\\s*\\/\\s*him|prefer not/i.test(t)) sc = 75;
+                        if (sc > bestScore) { bestScore = sc; bestIdx = i; }
+                    });
+                    if (bestScore > 0 && bestIdx >= 0) {
+                        opts[bestIdx].scrollIntoView({ block: 'nearest' });
+                        opts[bestIdx].click();
+                        return bestIdx;
+                    }
+                    return -1;
+                }""",
+                want_l,
+            )
+            if opt_idx >= 0:
+                await page.wait_for_timeout(200)
+                return True
+            try:
+                await loc.press("Enter", timeout=1500)
+                return True
+            except Exception:
+                try:
+                    await page.keyboard.press("Escape")
+                except Exception:
+                    pass
+                return False
+
         async def _fill_and_submit_pipeline(curr_domain: str) -> Optional[Dict[str, Any]]:
             nonlocal scope, submission_status, approval_status, outcome_message, shot, handed_off
             filled_count = 0
 
-            for f in fields:
+            # Generate optional Cover Letter PDF cleanly if portal exposes a dedicated Cover letter file field
+            cover_pdf_path = None
+            if any(f.get("source") == "cover_letter_pdf" for f in fields) and cover_letter:
+                try:
+                    from reportlab.lib.pagesizes import A4
+                    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+                    from reportlab.lib.styles import getSampleStyleSheet
+                    cover_pdf_path = os.path.join(settings.GENERATED_RESUMES_DIR, f"CoverLetter_{user_id_str[:8]}_{uuid.uuid4().hex[:6]}.pdf")
+                    doc = SimpleDocTemplate(cover_pdf_path, pagesize=A4)
+                    st = getSampleStyleSheet()["Normal"]
+                    story = []
+                    for para in cover_letter.split("\n\n"):
+                        story.append(Paragraph(para.replace("\n", "<br/>"), st))
+                        story.append(Spacer(1, 10))
+                    doc.build(story)
+                except Exception as cl_err:
+                    logger.debug(f"Cover letter PDF synthesis skipped: {cl_err}")
+                    cover_pdf_path = None
+
+            for idx, f in enumerate(fields):
                 selector = f.get("selector", "")
                 ftype = f.get("type", "text")
                 val = f.get("value", "")
@@ -2820,10 +3173,10 @@ class CareerLinkApplierService:
                 if f.get("source") == "cover_letter" and cover_letter:
                     val = cover_letter
 
-                ctrl_type = "dropdown" if f.get("role") == "combobox" or f.get("tag") == "select" else ftype
+                ctrl_type = "dropdown" if f.get("role") == "combobox" or f.get("tag") == "select" or ftype == "combobox" else ftype
                 display_val = str(val or "")
 
-                if not selector:
+                if not selector and not f.get("dropzone_trigger") and not lbl:
                     field_results.append({
                         "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),
                         "value_filled": display_val, "fill_status": "SKIPPED (no selector)",
@@ -2831,11 +3184,10 @@ class CareerLinkApplierService:
                     continue
 
                 try:
-                    loc: Locator = scope.locator(selector).first
-                    if await loc.count() == 0 and f.get("placeholder"):
-                        loc = scope.get_by_placeholder(str(f["placeholder"])).first
+                    loc: Locator = await _resolve_live_locator(f, idx)
                     if ftype == "file":
-                        if f.get("source") != "optional_file" and resume_pdf_path and os.path.exists(resume_pdf_path):
+                        target_upload = cover_pdf_path if (f.get("source") == "cover_letter_pdf" and cover_pdf_path and os.path.exists(cover_pdf_path)) else resume_pdf_path
+                        if f.get("source") != "optional_file" and target_upload and os.path.exists(target_upload):
                             uploaded_ok = False
                             dz_trig = f.get("dropzone_trigger")
                             if dz_trig:
@@ -2843,17 +3195,17 @@ class CareerLinkApplierService:
                                     async with page.expect_file_chooser(timeout=5000) as fc_info:
                                         await page.locator(dz_trig).first.click(force=True, timeout=4000)
                                     fc = await fc_info.value
-                                    await fc.set_files(resume_pdf_path)
+                                    await fc.set_files(target_upload)
                                     await page.wait_for_timeout(2000)
                                     uploaded_ok = True
                                 except Exception as dz_exc:
                                     logger.debug(f"Dropzone chooser fallback to input[type=file]: {dz_exc}")
                             if not uploaded_ok:
                                 target_file_loc = loc if await loc.count() > 0 else page.locator('input[type="file"]').first
-                                await target_file_loc.set_input_files(resume_pdf_path, timeout=5000)
-                                await page.wait_for_timeout(1200)
+                                await target_file_loc.set_input_files(target_upload, timeout=5000)
+                                await page.wait_for_timeout(1500)
                             filled_count += 1
-                            pdf_name = os.path.basename(resume_pdf_path)
+                            pdf_name = os.path.basename(target_upload)
                             logs.append({"timestamp": now_iso(), "action": "FILE_UPLOADED", "details": f"Uploaded PDF ({pdf_name}) to '{lbl}'", "status": "success"})
                             field_results.append({
                                 "label": lbl, "control_type": "file", "source": f.get("source", "resume_pdf"),
@@ -2866,11 +3218,15 @@ class CareerLinkApplierService:
                             })
                     elif ftype == "checkbox":
                         should_check = str(val).lower() in ["true", "yes", "1", "checked"]
-                        is_checked = await loc.is_checked(timeout=3000)
-                        if should_check and not is_checked:
-                            await loc.check(force=True, timeout=3000)
-                        elif not should_check and is_checked:
-                            await loc.uncheck(force=True, timeout=3000)
+                        is_checked = await loc.is_checked(timeout=2000)
+                        if should_check != is_checked:
+                            try:
+                                if should_check:
+                                    await loc.check(force=True, timeout=2500)
+                                else:
+                                    await loc.uncheck(force=True, timeout=2500)
+                            except Exception:
+                                await loc.evaluate("el => (el.closest('label') || el.parentElement)?.click()")
                         filled_count += 1
                         field_results.append({
                             "label": lbl, "control_type": "checkbox", "source": f.get("source", "checkbox"),
@@ -2878,7 +3234,10 @@ class CareerLinkApplierService:
                         })
                     elif ftype == "radio":
                         if str(val).lower() in ["true", "yes", "1"]:
-                            await loc.check(force=True, timeout=3000)
+                            try:
+                                await loc.check(force=True, timeout=2500)
+                            except Exception:
+                                await loc.evaluate("el => (el.closest('label') || el.parentElement)?.click()")
                             filled_count += 1
                             field_results.append({
                                 "label": lbl, "control_type": "radio", "source": f.get("source", "profile"),
@@ -2911,17 +3270,20 @@ class CareerLinkApplierService:
                                 "label": lbl, "control_type": "select", "source": f.get("source", "profile"),
                                 "value_filled": "", "fill_status": "SKIPPED (empty)",
                             })
-                    elif f.get("role") == "combobox":
+                    elif f.get("role") == "combobox" or ftype == "combobox":
                         if str(val).strip():
-                            await loc.click(timeout=3000)
-                            await loc.fill(str(val), timeout=3000)
-                            await page.wait_for_timeout(400)
-                            await loc.press("Enter", timeout=3000)
-                            filled_count += 1
-                            field_results.append({
-                                "label": lbl, "control_type": "dropdown", "source": f.get("source", "profile"),
-                                "value_filled": display_val, "fill_status": "SELECTED",
-                            })
+                            ok_combo = await _fill_custom_combobox(loc, str(val))
+                            if ok_combo:
+                                filled_count += 1
+                                field_results.append({
+                                    "label": lbl, "control_type": "dropdown", "source": f.get("source", "profile"),
+                                    "value_filled": display_val, "fill_status": "SELECTED",
+                                })
+                            else:
+                                field_results.append({
+                                    "label": lbl, "control_type": "dropdown", "source": f.get("source", "profile"),
+                                    "value_filled": display_val, "fill_status": "FAILED (option match unavailable)",
+                                })
                         else:
                             field_results.append({
                                 "label": lbl, "control_type": "dropdown", "source": f.get("source", "profile"),

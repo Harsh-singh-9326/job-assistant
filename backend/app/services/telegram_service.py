@@ -719,14 +719,18 @@ class TelegramBotService:
             preview_lines.append(f"<i>...and {len(fields) - 12} more controls ready to fill</i>")
 
         open_url = str(res.get("url") or career_url or "").strip()
+        workbench_url = f"http://103.135.121.152:5443/career-apply?url={urllib.parse.quote(open_url)}"
         kb_rows = [
             [
                 {"text": "🧪 Dry Run + Audit DOCX", "callback_data": f"career_dry:{draft_id}"},
                 {"text": "🚀 Fill All & Submit Live", "callback_data": f"career_submit:{draft_id}"},
+            ],
+            [
+                {"text": "✏️ Edit Answers in Web UI", "url": workbench_url},
             ]
         ]
         if open_url.startswith(("http://", "https://")):
-            kb_rows.append([{"text": "🌐 Open Career Page", "url": open_url}])
+            kb_rows[1].append({"text": "🌐 Open Career Page", "url": open_url})
         inline_keyboard = {"inline_keyboard": kb_rows}
 
         msg_body = (
