@@ -131,6 +131,7 @@ class TelegramBotService:
         self.is_running = False
         self._pending_otp_sessions: Dict[int, Dict[str, Any]] = {}
         self._career_drafts: Dict[str, Dict[str, Any]] = {}
+        self._background_tasks: set = set()
 
     @staticmethod
     def _esc(val: Any) -> str:
@@ -143,13 +144,16 @@ class TelegramBotService:
 
     def _spawn_background(self, coro, label: str = "tg_task"):
         task = asyncio.create_task(coro)
+        # Hold a strong reference so Python's GC cannot drop running tasks mid-await
+        self._background_tasks.add(task)
         def _on_done(t: asyncio.Task):
+            self._background_tasks.discard(t)
             try:
                 exc = t.exception()
                 if exc:
                     logger.error(f"Telegram background task '{label}' failed: {exc}", exc_info=exc)
             except asyncio.CancelledError:
-                pass
+                logger.warning(f"Telegram background task '{label}' was cancelled cleanly.")
         task.add_done_callback(_on_done)
         return task
 
@@ -840,12 +844,14 @@ class TelegramBotService:
         """
         from app.services.career_link_applier import career_link_applier, SCREENSHOT_DIR
 
-        self.send_message(
+        logger.info(f"Starting career link inspection chat={chat_id} url={career_url[:120]}")
+        await asyncio.to_thread(
+            self.send_message,
             chat_id,
             f"🌐 <b>Career Link Mode Activated</b>\n"
             f"Opening website in headless browser, clicking Apply button if needed, "
             f"checking ATS score (85% rule), and inspecting all form fields...\n"
-            f"<code>{career_url}</code>"
+            f"<code>{self._esc(career_url)}</code>",
         )
 
         try:
@@ -862,16 +868,22 @@ class TelegramBotService:
                 )
                 profile = (await db.execute(prof_query)).scalars().first()
                 if not profile:
-                    self.send_message(chat_id, "⚠️ Profile not found. Upload your resume in the web dashboard first.")
+                    await asyncio.to_thread(self.send_message, chat_id, "⚠️ Profile not found. Upload your resume in the web dashboard first.")
                     return
 
-                res = await career_link_applier.inspect_career_link(
-                    db=db,
-                    user=user,
-                    profile=profile,
-                    url=career_url,
-                    auto_create_account=True,
-                    otp_code=otp_code,
+                res = await asyncio.wait_for(
+                    career_link_applier.inspect_career_link(
+                        db=db,
+                        user=user,
+                        profile=profile,
+                        url=career_url,
+                        auto_create_account=True,
+                        otp_code=otp_code,
+                    ),
+                    timeout=110.0,
+                )
+                logger.info(
+                    f"Career link inspection finished chat={chat_id} status={res.get('status')} domain={res.get('domain')}"
                 )
 
                 shot_name = res.get("screenshot_filename")
@@ -885,33 +897,45 @@ class TelegramBotService:
                         "url": res.get("url") or career_url,
                     }
                     if shot_path and os.path.exists(shot_path):
-                        self.send_photo(chat_id, shot_path, caption="🔐 Career Portal Email OTP Prompt")
-                    self.send_message(
+                        await asyncio.to_thread(self.send_photo, chat_id, shot_path, "🔐 Career Portal Email OTP Prompt")
+                    await asyncio.to_thread(
+                        self.send_message,
                         chat_id,
-                        f"🔐 <b>Email OTP Verification Required ({res.get('domain')})</b>\n\n"
-                        f"{res.get('message')}\n\n"
-                        f"👉 <b>Reply with your 4–8 digit OTP code</b> right here within 3 minutes (e.g. <code>482910</code> or <code>/otp 482910</code>) to verify and continue."
+                        f"🔐 <b>Email OTP Verification Required ({self._esc(res.get('domain'))})</b>\n\n"
+                        f"{self._esc(res.get('message'))}\n\n"
+                        f"👉 <b>Reply with your 4–8 digit OTP code</b> right here within 3 minutes (e.g. <code>482910</code> or <code>/otp 482910</code>) to verify and continue.",
                     )
                     return
 
                 if res.get("status") != "ready":
                     if shot_path and os.path.exists(shot_path):
-                        self.send_photo(chat_id, shot_path, caption="⚠️ Career Portal State")
-                    self.send_message(
+                        await asyncio.to_thread(self.send_photo, chat_id, shot_path, "⚠️ Career Portal State")
+                    await asyncio.to_thread(
+                        self.send_message,
                         chat_id,
-                        f"⚠️ <b>Paused on Career Portal ({res.get('domain')})</b>\n\n"
-                        f"{res.get('message')}\n\n"
+                        f"⚠️ <b>Paused on Career Portal ({self._esc(res.get('domain'))})</b>\n\n"
+                        f"{self._esc(res.get('message'))}\n\n"
                         f"👉 You can review or complete this step in the Career Link workbench:\n"
-                        f"<code>http://103.135.121.152:5443/career-apply?url={urllib.parse.quote(res.get('url') or career_url)}</code>"
+                        f"<code>http://103.135.121.152:5443/career-apply?url={urllib.parse.quote(res.get('url') or career_url)}</code>",
                     )
                     return
 
-                self._present_career_ready_draft(user, chat_id, career_url, res)
+                await asyncio.to_thread(self._present_career_ready_draft, user, chat_id, career_url, res)
+        except asyncio.TimeoutError:
+            logger.error(f"Career link inspection timed out after 110s chat={chat_id} url={career_url}")
+            await asyncio.to_thread(
+                self.send_message,
+                chat_id,
+                f"⏱️ <b>Career Portal Timed Out (110s)</b>\n"
+                f"The website took too long to respond: <code>{self._esc(career_url)}</code>\n\n"
+                f"👉 You can retry or open it in the web workbench: <code>http://103.135.121.152:5443/career-apply?url={urllib.parse.quote(career_url)}</code>",
+            )
         except Exception as exc:
             logger.error(f"Career link Telegram inspection error: {exc}", exc_info=True)
-            self.send_message(
+            await asyncio.to_thread(
+                self.send_message,
                 chat_id,
-                f"⚠️ <b>Could not inspect career link:</b>\n{str(exc)[:220]}"
+                f"⚠️ <b>Could not inspect career link:</b>\n{self._esc(str(exc)[:220])}",
             )
 
     async def execute_career_draft(
@@ -929,10 +953,11 @@ class TelegramBotService:
             self.send_message(chat_id, "⚠️ This career form session expired. Please send the career URL again.")
             return
 
-        self.send_message(
+        await asyncio.to_thread(
+            self.send_message,
             chat_id,
             f"{'🧪 <b>Running Dry-Run Form Fill...</b>' if dry_run else '🚀 <b>Filling All Form Controls & Submitting Live...</b>'}\n"
-            f"{draft.get('job_title')} @ {draft.get('company_name')}"
+            f"{self._esc(draft.get('job_title'))} @ {self._esc(draft.get('company_name'))}",
         )
 
         try:
@@ -948,25 +973,40 @@ class TelegramBotService:
                     )
                 )
                 profile = (await db.execute(prof_query)).scalars().first()
-                res = await career_link_applier.submit_career_link(
-                    db=db,
-                    user=user,
-                    profile=profile,
-                    url=draft["url"],
-                    fields=draft["fields"],
-                    cover_letter=draft.get("cover_letter", ""),
-                    resume_type=draft.get("resume_type", "auto"),
-                    job_id=draft.get("job_id"),
-                    job_title=draft.get("job_title", ""),
-                    company_name=draft.get("company_name", ""),
-                    auto_create_account=True,
-                    otp_code=otp_code,
-                    dry_run=dry_run,
+                res = await asyncio.wait_for(
+                    career_link_applier.submit_career_link(
+                        db=db,
+                        user=user,
+                        profile=profile,
+                        url=draft["url"],
+                        fields=draft["fields"],
+                        cover_letter=draft.get("cover_letter", ""),
+                        resume_type=draft.get("resume_type", "auto"),
+                        job_id=draft.get("job_id"),
+                        job_title=draft.get("job_title", ""),
+                        company_name=draft.get("company_name", ""),
+                        auto_create_account=True,
+                        otp_code=otp_code,
+                        dry_run=dry_run,
+                    ),
+                    timeout=150.0,
                 )
-                self._present_career_submit_outcome(chat_id, draft_id, draft["url"], res, dry_run=dry_run)
+                await asyncio.to_thread(self._present_career_submit_outcome, chat_id, draft_id, draft["url"], res, dry_run)
+        except asyncio.TimeoutError:
+            logger.error(f"Career link submit timed out after 150s chat={chat_id}")
+            await asyncio.to_thread(
+                self.send_message,
+                chat_id,
+                f"⏱️ <b>Career Form Submission Timed Out (150s)</b>\n"
+                f"Please check <code>http://103.135.121.152:5443/applications</code> or retry.",
+            )
         except Exception as exc:
             logger.error(f"Career link Telegram submit error: {exc}", exc_info=True)
-            self.send_message(chat_id, f"❌ <b>Career form execution error:</b> {str(exc)[:220]}")
+            await asyncio.to_thread(
+                self.send_message,
+                chat_id,
+                f"❌ <b>Career form execution error:</b> {self._esc(str(exc)[:220])}",
+            )
 
     async def process_user_job_message(self, user: User, chat_id: int, raw_text: str):
         # Strictly separate Career Link websites from Email Outreach pitches!
