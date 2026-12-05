@@ -25,6 +25,7 @@ import {
   CareerPreferences,
   EXPERIENCE_LABELS,
   loadCareerPreferences,
+  syncPreferencesFromProfile,
 } from '@/lib/preferences';
 import {
   JobDetailModal,
@@ -83,9 +84,15 @@ export default function Dashboard() {
       );
       setTinderJobs([...best, ...general]);
 
-      const localPrefs = loadCareerPreferences();
-      setPrefs(localPrefs);
-      if (!localPrefs.onboardingCompleted && localPrefs.favoriteFields.length === 0 && (!profileRes || !profileRes.onboarding_completed)) {
+      const syncedPrefs = profileRes
+        ? syncPreferencesFromProfile(profileRes)
+        : loadCareerPreferences();
+      setPrefs(syncedPrefs);
+      if (
+        !syncedPrefs.onboardingCompleted &&
+        syncedPrefs.favoriteFields.length === 0 &&
+        (!profileRes || !profileRes.onboarding_completed)
+      ) {
         setShowOnboarding(true);
       }
     } catch (e: any) {
@@ -187,9 +194,14 @@ export default function Dashboard() {
   }
 
   const activeFields =
-    prefs.favoriteFields.length > 0
+    Array.isArray(userProfile?.target_roles) && userProfile.target_roles.length > 0
+      ? userProfile.target_roles.slice(0, 3)
+      : prefs.favoriteFields.length > 0
       ? prefs.favoriteFields
       : data?.recommended_job_categories || [];
+
+  const activeLocation =
+    userProfile?.location || prefs.preferredLocation || 'Mumbai';
 
   return (
     <PageContainer>
@@ -197,11 +209,19 @@ export default function Dashboard() {
       <PageHeader
         eyebrow={
           activeFields.length > 0
-            ? `Personalized For · ${activeFields.join(' · ')}`
+            ? `From Your Resume Profile · ${activeFields.join(' · ')}`
             : 'Operations Overview'
         }
-        title={data?.welcome_message || 'JobOrbit Command Center'}
-        description={`Autonomous job discovery, 5-check verification, and ATS tailoring focused on your selected fields (${EXPERIENCE_LABELS[prefs.experienceLevel]} · ${prefs.preferredLocation}).`}
+        title={
+          userProfile?.full_name
+            ? `Welcome back, ${userProfile.full_name}`
+            : data?.welcome_message || 'JobOrbit Command Center'
+        }
+        description={
+          userProfile?.headline
+            ? `${userProfile.headline} · ${activeLocation}`
+            : `Autonomous job discovery, 5-check verification, and ATS tailoring (${EXPERIENCE_LABELS[prefs.experienceLevel]} · ${activeLocation}).`
+        }
         actions={
           <>
             <Button
@@ -297,13 +317,12 @@ export default function Dashboard() {
                   {cat}
                 </Badge>
               ))}
-              <button
-                type="button"
-                onClick={() => setShowOnboarding(true)}
+              <Link
+                href="/resume"
                 className="ml-auto text-xs font-medium text-brand-600 hover:underline"
               >
-                Change fields
-              </button>
+                Edit on Resume Profile →
+              </Link>
             </div>
           )}
       </Card>

@@ -26,6 +26,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { syncPreferencesFromProfile } from '@/lib/preferences';
 
 export default function ResumePage() {
   const [profile, setProfile] = useState<any>(null);
@@ -99,7 +100,8 @@ export default function ResumePage() {
       const [pRes, uRes] = await Promise.all([api.getProfile(), api.getMe()]);
       setProfile(pRes);
       setUser(uRes);
-      setFullName(uRes?.full_name || pRes?.onboarding_data?.resume?.extracted_name || '');
+      const resolvedName = uRes?.full_name || pRes?.onboarding_data?.resume?.extracted_name || '';
+      setFullName(resolvedName);
       setHeadline(pRes.headline || '');
       setSummary(pRes.summary || '');
       setPhone(pRes.phone || '');
@@ -116,6 +118,7 @@ export default function ResumePage() {
       if (pRes?.onboarding_data?.job_site_answers) {
         setJobSiteAnswers((prev) => ({ ...prev, ...pRes.onboarding_data.job_site_answers }));
       }
+      syncPreferencesFromProfile({ ...pRes, full_name: resolvedName });
     } catch (e: any) {
       console.error('Failed to load profile:', e);
     } finally {

@@ -94,3 +94,30 @@ export function saveCareerPreferences(prefs: CareerPreferences): void {
     // ignore storage quota errors
   }
 }
+
+/**
+ * Syncs local preferences directly from the backend /resume UserProfile
+ * so /resume acts as the single source of truth for every page in JobOrbit.
+ */
+export function syncPreferencesFromProfile(profile: any): CareerPreferences {
+  const current = loadCareerPreferences();
+  if (!profile) return current;
+
+  const roles: string[] = Array.isArray(profile.target_roles)
+    ? profile.target_roles.filter((r: any) => typeof r === 'string' && r.trim()).slice(0, 3)
+    : current.favoriteFields;
+
+  const merged: CareerPreferences = {
+    ...current,
+    fullName: profile.full_name || current.fullName || '',
+    phone: profile.phone || current.phone || '',
+    linkedinUrl: profile.linkedin_url || current.linkedinUrl || '',
+    portfolioUrl: profile.portfolio_url || current.portfolioUrl || '',
+    preferredLocation: profile.location || current.preferredLocation || 'Mumbai',
+    favoriteFields: roles,
+    onboardingCompleted:
+      Boolean(profile.onboarding_completed) || roles.length > 0 || current.onboardingCompleted,
+  };
+  saveCareerPreferences(merged);
+  return merged;
+}

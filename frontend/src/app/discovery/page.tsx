@@ -5,7 +5,11 @@ import Link from 'next/link';
 import { Search, Play, RotateCw, Radar, Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
-import { INDIAN_CITIES, loadCareerPreferences } from '@/lib/preferences';
+import {
+  INDIAN_CITIES,
+  loadCareerPreferences,
+  syncPreferencesFromProfile,
+} from '@/lib/preferences';
 import JobCard from '@/components/JobCard';
 import {
   JobDetailModal,
@@ -39,9 +43,20 @@ export default function JobDiscoveryPage() {
   const [cityFilter, setCityFilter] = useState('');
 
   useEffect(() => {
-    const p = loadCareerPreferences();
-    setFavoriteFields(p.favoriteFields);
-    if (p.preferredLocation) setPreferredLocation(p.preferredLocation);
+    const local = loadCareerPreferences();
+    setFavoriteFields(local.favoriteFields);
+    if (local.preferredLocation) setPreferredLocation(local.preferredLocation);
+
+    // Pull live /resume profile as the authoritative source of truth
+    api
+      .getProfile()
+      .then((prof) => {
+        if (!prof) return;
+        const synced = syncPreferencesFromProfile(prof);
+        setFavoriteFields(synced.favoriteFields);
+        if (synced.preferredLocation) setPreferredLocation(synced.preferredLocation);
+      })
+      .catch(() => null);
   }, []);
 
   const [activeModal, setActiveModal] = useState<string | null>(null);
@@ -215,10 +230,10 @@ export default function JobDiscoveryPage() {
       {favoriteFields.length === 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-brand-200 bg-brand-50/50 px-4 py-2.5 text-xs text-brand-900">
           <span>
-            Personalize your Job Stream by choosing up to 3 favorite career fields.
+            Add your target job roles and city on your Resume Profile to personalize this Job Stream.
           </span>
-          <Link href="/onboarding" className="font-semibold text-brand-700 hover:underline">
-            Set Career Fields →
+          <Link href="/resume" className="font-semibold text-brand-700 hover:underline">
+            Edit Resume Profile →
           </Link>
         </div>
       )}

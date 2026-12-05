@@ -49,6 +49,7 @@ export default function RecruitersPage() {
 
   // Founders (Backdoor Mode) state
   const [founders, setFounders] = useState<any[]>([]);
+  const [userProfile, setUserProfile] = useState<any>(null);
   const [foundersLoading, setFoundersLoading] = useState(true);
   const [harvesting, setHarvesting] = useState(false);
   const [selectedFounder, setSelectedFounder] = useState<any | null>(null);
@@ -88,6 +89,7 @@ export default function RecruitersPage() {
   };
 
   useEffect(() => {
+    api.getProfile().then(setUserProfile).catch(() => null);
     loadFounders();
     loadRecruiters();
   }, []);
@@ -108,9 +110,10 @@ export default function RecruitersPage() {
   };
 
   const openFounderModal = (f: any) => {
+    const candName = userProfile?.full_name || 'Candidate';
     setSelectedFounder(f);
     setCustomSubject(
-      f.subject || `Regarding ${f.company_name} Opportunity`
+      f.subject || `Regarding ${f.company_name} — ${candName}`
     );
     setCustomBody(f.body || '');
     setDispatchSuccess(null);

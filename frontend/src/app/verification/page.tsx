@@ -44,6 +44,7 @@ import {
 export default function VerificationPage() {
   const [opportunities, setOpportunities] = useState<any[]>([]);
   const [summary, setSummary] = useState<any>(null);
+  const [userProfile, setUserProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
@@ -84,6 +85,10 @@ export default function VerificationPage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    api.getProfile().then(setUserProfile).catch(() => null);
+  }, []);
 
   useEffect(() => {
     loadData();
