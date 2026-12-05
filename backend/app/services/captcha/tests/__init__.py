@@ -1,0 +1,1 @@
+# Standalone CAPTCHA module tests
