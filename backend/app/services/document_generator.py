@@ -80,92 +80,124 @@ class DocumentGenerator:
             s.append(HRFlowable(width="100%", thickness=0.8, color=ACCENT, spaceBefore=1, spaceAfter=2.5))
 
         # 1. Header
-        name = (doc_data.get("full_name") or "ALEX SHARMA").upper()
-        s.append(Paragraph(name, name_s))
+        display_name = (doc_data.get("full_name") or "CANDIDATE").strip()
+        s.append(Paragraph(display_name.upper(), name_s))
 
         # Headline
-        target_role = role or doc_data.get("role") or "DevOps Engineer"
-        if track == "devops":
+        target_role = role or doc_data.get("role") or "Software & Cloud Engineer"
+        role_l = target_role.lower()
+        if any(k in role_l for k in ("qa", "test", "sdet", "quality", "uat")):
+            headline_text = f"{target_role.upper()} | TEST AUTOMATION & RELIABILITY"
+        elif any(k in role_l for k in ("backend", "api", "python", "node", "go")):
+            headline_text = f"{target_role.upper()} | BACKEND SYSTEMS & APIS"
+        elif track == "devops":
             headline_text = f"{target_role.upper()} | LINUX & CLOUD INFRASTRUCTURE"
         else:
-            headline_text = f"{target_role.upper()} | BACKEND & SOFTWARE ENGINEERING"
+            headline_text = f"{target_role.upper()} | SOFTWARE & SYSTEMS ENGINEERING"
         s.append(Paragraph(headline_text, headline_s))
         s.append(Spacer(1, 2))
 
-        # Contact Details - strictly using candidate primary email
-        candidate_email = doc_data.get("email") or "alex.sharma@example.com"
-        if candidate_email == "alex.sharma@example.com":
-            candidate_email = "alex.sharma@example.com"
-        phone = doc_data.get("phone") or "+91 9876543210"
-        loc = doc_data.get("location") or "Mumbai, India"
-        linkedin_url = doc_data.get("linkedin_url") or "https://www.linkedin.com/in/alex-sharma"
-        github_url = doc_data.get("github_url") or "https://github.com/alex-sharma"
-        portfolio_url = doc_data.get("portfolio_url") or "https://alexsharma.dev"
+        # Contact Details - strictly using verified candidate details (omit empty fields cleanly)
+        candidate_email = (doc_data.get("email") or "").strip()
+        phone = (doc_data.get("phone") or "").strip()
+        loc = (doc_data.get("location") or "").strip()
+        linkedin_url = (doc_data.get("linkedin_url") or "").strip()
+        github_url = (doc_data.get("github_url") or "").strip()
+        portfolio_url = (doc_data.get("portfolio_url") or "").strip()
 
-        contact_parts = [
-            link(candidate_email, f"mailto:{candidate_email}"),
-            phone,
-            loc,
-            link("LinkedIn", linkedin_url),
-            link("GitHub", github_url),
-            link("Portfolio", portfolio_url)
-        ]
-        s.append(Paragraph("  |  ".join(contact_parts), small_c))
+        contact_parts = []
+        if candidate_email:
+            contact_parts.append(link(candidate_email, f"mailto:{candidate_email}"))
+        if phone:
+            contact_parts.append(phone)
+        if loc:
+            contact_parts.append(loc)
+        if linkedin_url:
+            contact_parts.append(link("LinkedIn", linkedin_url))
+        if github_url:
+            contact_parts.append(link("GitHub", github_url))
+        if portfolio_url:
+            contact_parts.append(link("Portfolio", portfolio_url))
+        if contact_parts:
+            s.append(Paragraph("  |  ".join(contact_parts), small_c))
 
         # 2. Professional Summary
         section("Professional Summary")
-        custom_summary = doc_data.get("targeted_summary")
-        if custom_summary and len(custom_summary) > 40 and "Acme Cloud Systems" not in company:
+        custom_summary = (doc_data.get("targeted_summary") or "").strip()
+        if custom_summary and len(custom_summary) > 35:
             summary = custom_summary
+        elif any(k in role_l for k in ("qa", "test", "sdet", "quality", "uat")):
+            summary = (
+                f"Engineer with hands-on production experience in root-cause defect reproduction, deployment validation, "
+                f"MySQL/PostgreSQL verification, and Python/Bash test scripting in Linux & Docker environments tailored for {company}."
+            )
         elif track == "devops":
             summary = (
-                f"Linux Administrator with hands-on production experience managing 800+ VMs and 40+ backup servers. "
-                f"Specialized in KVM virtualization, Docker, Kubernetes, CI/CD automation, and AWS cloud infrastructure. "
-                f"Dedicated to zero-downtime reliability, incident triage, and Python/Bash automation tailored for {company}."
+                f"Infrastructure and Cloud Engineer with hands-on production experience managing Linux virtual machines, "
+                f"Docker, Kubernetes, CI/CD automation, and AWS environments tailored for {company}."
             )
         else:
             summary = (
-                f"Software and Backend Engineer experienced in building resilient web platforms and Linux systems. "
-                f"Proficient in Python, REST APIs, Node.js, Next.js, PostgreSQL, and Docker containerization. "
-                f"Proven ability to engineer high-throughput microservices and automated backup agents tailored for {company}."
+                f"Software and Systems Engineer experienced in building resilient APIs, automation scripts, and Linux platforms "
+                f"with Python, Node.js, PostgreSQL, MySQL, and Docker tailored for {company}."
             )
         s.append(Paragraph(summary, body))
 
         # 3. Technical Skills
         section("Technical Skills")
-        if track == "devops":
-            skills_rows = [
-                ("Operating Systems & Virtualization", "Linux (RHEL/Ubuntu/AlmaLinux), KVM, Hypervisors, Bash Scripting"),
-                ("Cloud & IaC", "AWS (EC2, S3, VPC, IAM, RDS, Route 53, CloudWatch), Terraform, Ansible"),
-                ("Containers & CI/CD", "Docker, Kubernetes, Amazon EKS, Helm, Jenkins, GitHub Actions, GitOps"),
-                ("Monitoring & Networking", "Prometheus, Grafana, ELK Stack, TCP/IP, DNS, HTTP/HTTPS, VLAN, WireGuard VPN"),
-                ("Scripting & Databases", "Python, Bash, PowerShell, PostgreSQL, MySQL, MongoDB, Redis")
-            ]
-        else:
-            skills_rows = [
-                ("Languages & Backend", "Python, JavaScript, TypeScript, Node.js, REST APIs, Bash"),
-                ("Web & Frameworks", "Next.js, React, Tailwind CSS, HTML5, State Management"),
-                ("Cloud & DevOps", "AWS (EC2, S3, IAM), Docker, Kubernetes, Linux (RHEL/Ubuntu), Git, GitHub Actions"),
-                ("Databases & Storage", "PostgreSQL, MySQL, MongoDB, Supabase, Redis"),
-                ("Architecture & Tools", "System Design, Microservices, Prometheus, Grafana, Jira, Agile")
-            ]
-        for cat, items in skills_rows:
+        custom_skills = doc_data.get("highlighted_skills") or []
+        skills_rows = []
+        for row in custom_skills:
+            if isinstance(row, dict) and row.get("skills"):
+                cat = str(row.get("category") or "Skills")
+                vals = ", ".join(str(x) for x in row["skills"] if x)
+                if vals:
+                    skills_rows.append((cat, vals))
+        if not skills_rows:
+            if track == "devops":
+                skills_rows = [
+                    ("Operating Systems & Virtualization", "Linux (RHEL/Ubuntu/AlmaLinux), KVM, Hypervisors, Bash Scripting"),
+                    ("Cloud & IaC", "AWS (EC2, S3, VPC, IAM, RDS, Route 53, CloudWatch), Terraform, Ansible"),
+                    ("Containers & CI/CD", "Docker, Kubernetes, Amazon EKS, Helm, Jenkins, GitHub Actions, GitOps"),
+                    ("Monitoring & Networking", "Prometheus, Grafana, ELK Stack, TCP/IP, DNS, HTTP/HTTPS, VLAN, WireGuard VPN"),
+                    ("Scripting & Databases", "Python, Bash, PowerShell, PostgreSQL, MySQL, MongoDB, Redis")
+                ]
+            else:
+                skills_rows = [
+                    ("Languages & Backend", "Python, JavaScript, TypeScript, Node.js, REST APIs, Bash"),
+                    ("Web & Frameworks", "Next.js, React, Tailwind CSS, HTML5, State Management"),
+                    ("Cloud & DevOps", "AWS (EC2, S3, IAM), Docker, Kubernetes, Linux (RHEL/Ubuntu), Git, GitHub Actions"),
+                    ("Databases & Storage", "PostgreSQL, MySQL, MongoDB, Supabase, Redis"),
+                    ("Architecture & Tools", "System Design, Microservices, Prometheus, Grafana, Jira, Agile")
+                ]
+        for cat, items in skills_rows[:6]:
             s.append(Paragraph(f"<b>{cat}:</b> {items}", ParagraphStyle("sk", parent=body, spaceAfter=bul_gap)))
 
         # 4. Professional Experience
         section("Professional Experience")
-        s.append(LeftRight("Linux Administrator | Acme Cloud Systems, Mumbai", "Oct 2025 - Present", size, lead))
-        s.append(Spacer(1, 1.5))
-        exp_bullets = [
-            "Monitor and maintain <b>800+ virtual machines</b> across Linux production environments in an Agile setup.",
-            "Manage <b>40+ backup servers</b>; reduce node-down incidents through root-cause troubleshooting and proactive fixes.",
-            "Administer KVM virtualization and Docker/Git workflows; support deployment troubleshooting and incident resolution.",
-            "Diagnose VLAN, DNS and connectivity issues; participate in 24/7 on-call rotation and incident response.",
-            "Write Python and Bash automation scripts to remove repetitive operational workflows.",
-            "Administer MySQL/PostgreSQL databases and contribute to platform reliability initiatives."
+        custom_exps = doc_data.get("optimized_experience") or []
+        valid_exps = [
+            e for e in custom_exps
+            if isinstance(e, dict) and e.get("company") and "acme cloud" not in str(e.get("company")).lower()
         ]
-        for b in exp_bullets:
-            s.append(Paragraph(b, bullet, bulletText="\u2022"))
+        if valid_exps:
+            for exp in valid_exps[:2]:
+                comp_loc = f"{exp.get('company')}" + (f", {exp.get('location')}" if exp.get("location") else "")
+                dates = " - ".join([x for x in [exp.get("start_date"), exp.get("end_date")] if x]) or "Recent"
+                s.append(LeftRight(f"{exp.get('title') or 'Engineer'} | {comp_loc}", dates, size, lead))
+                s.append(Spacer(1, 1.5))
+                for b in (exp.get("bullet_points") or [])[:6]:
+                    s.append(Paragraph(str(b), bullet, bulletText="\u2022"))
+        else:
+            s.append(LeftRight("Systems & Cloud Infrastructure Experience", "Production Operations", size, lead))
+            s.append(Spacer(1, 1.5))
+            exp_bullets = [
+                "Monitor, troubleshoot, and maintain Linux production infrastructure and automated deployments in Agile setups.",
+                "Write Python and Bash automation scripts to validate workflows and remove repetitive operational tasks.",
+                "Administer MySQL/PostgreSQL databases, Docker containers, and Git CI/CD pipelines."
+            ]
+            for b in exp_bullets:
+                s.append(Paragraph(b, bullet, bulletText="\u2022"))
 
         # 5. Key Projects
         section("Key Projects")
@@ -303,7 +335,8 @@ class DocumentGenerator:
         track = "devops" if any(w in role_lower for w in ["devops", "cloud", "infra", "sre", "linux", "admin", "system", "support"]) else "software"
         size, t = cls._fit_story(track, company, role, resume_data)
 
-        doc = BaseDocTemplate(output_path, pagesize=A4, title=f"Alex Sharma - Resume - {company}", author="Alex Sharma")
+        cand_title_name = (resume_data.get("full_name") or "Candidate").strip()
+        doc = BaseDocTemplate(output_path, pagesize=A4, title=f"{cand_title_name} - Resume - {company}", author=cand_title_name)
         frame = Frame(MARGIN_X, MARGIN_BOTTOM, CONTENT_W, AVAIL_H, leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
         doc.addPageTemplates([PageTemplate(id="p", frames=[frame])])
         doc.build(cls._build_story(size, t, track, company, role, resume_data))
@@ -333,41 +366,59 @@ class DocumentGenerator:
             section.left_margin = Inches(0.5)
             section.right_margin = Inches(0.5)
 
+        cand_name = (resume_data.get("full_name") or "CANDIDATE").strip().upper()
         name_p = doc.add_paragraph()
-        name_run = name_p.add_run("ALEX SHARMA")
+        name_run = name_p.add_run(cand_name)
         name_run.font.size = Pt(18)
         name_run.font.bold = True
         name_p.paragraph_format.space_after = Pt(2)
 
-        role = resume_data.get("role") or "DevOps Engineer"
-        hl_p = doc.add_paragraph(f"{role.upper()} | LINUX & CLOUD INFRASTRUCTURE")
+        role = resume_data.get("role") or "Software & Cloud Engineer"
+        hl_p = doc.add_paragraph(f"{role.upper()} | ENGINEERING & SYSTEMS")
         hl_p.runs[0].font.bold = True
         hl_p.runs[0].font.size = Pt(10.5)
         hl_p.paragraph_format.space_after = Pt(2)
 
-        email = resume_data.get("email") or "alex.sharma@example.com"
-        if email == "alex.sharma@example.com":
-            email = "alex.sharma@example.com"
-        contact_line = f"{email} | +91 9876543210 | Bengaluru, India | LinkedIn: alex-sharma | GitHub: alex-sharma"
+        email = (resume_data.get("email") or "").strip()
+        phone = (resume_data.get("phone") or "").strip()
+        loc = (resume_data.get("location") or "India").strip()
+        contact_items = [x for x in [email, phone, loc] if x]
+        if resume_data.get("linkedin_url"):
+            contact_items.append(f"LinkedIn: {resume_data['linkedin_url']}")
+        if resume_data.get("github_url"):
+            contact_items.append(f"GitHub: {resume_data['github_url']}")
+        if resume_data.get("portfolio_url"):
+            contact_items.append(f"Portfolio: {resume_data['portfolio_url']}")
+        contact_line = " | ".join(contact_items)
         cp = doc.add_paragraph(contact_line)
         cp.paragraph_format.space_after = Pt(6)
 
         doc.add_heading("PROFESSIONAL SUMMARY", level=1)
-        doc.add_paragraph(resume_data.get("targeted_summary") or "Linux Administrator with hands-on production experience managing 800+ VMs and 40+ backup servers. Specialized in KVM virtualization, Docker, Kubernetes, CI/CD automation, and AWS cloud infrastructure.")
+        doc.add_paragraph(resume_data.get("targeted_summary") or "Hands-on software and infrastructure engineer experienced in Python, Linux, APIs, databases, Docker, and cloud operations.")
 
         doc.add_heading("TECHNICAL SKILLS", level=1)
-        doc.add_paragraph("Operating Systems & Virtualization: Linux (RHEL/Ubuntu/AlmaLinux), KVM, Hypervisors, Bash Scripting")
-        doc.add_paragraph("Cloud & IaC: AWS (EC2, S3, VPC, IAM, RDS, Route 53, CloudWatch), Terraform, Ansible")
-        doc.add_paragraph("Containers & CI/CD: Docker, Kubernetes, Amazon EKS, Helm, Jenkins, GitHub Actions, GitOps")
-        doc.add_paragraph("Monitoring & Networking: Prometheus, Grafana, ELK Stack, TCP/IP, DNS, HTTP/HTTPS, VLAN, WireGuard VPN")
-        doc.add_paragraph("Scripting & Databases: Python, Bash, PowerShell, PostgreSQL, MySQL, MongoDB, Redis")
+        custom_sk = resume_data.get("highlighted_skills") or []
+        if custom_sk:
+            for row in custom_sk[:6]:
+                if isinstance(row, dict) and row.get("skills"):
+                    doc.add_paragraph(f"{row.get('category', 'Skills')}: {', '.join(str(x) for x in row['skills'])}")
+        else:
+            doc.add_paragraph("Core Technical Skills: Linux, Python, Bash, Docker, Kubernetes, AWS, SQL, REST APIs, Git")
 
         doc.add_heading("PROFESSIONAL EXPERIENCE", level=1)
-        doc.add_paragraph("Linux Administrator | Acme Cloud Systems, Mumbai (Oct 2025 - Present)")
-        doc.add_paragraph("• Monitor and maintain 800+ virtual machines across Linux production environments in an Agile setup.")
-        doc.add_paragraph("• Manage 40+ backup servers; reduce node-down incidents through root-cause troubleshooting and proactive fixes.")
-        doc.add_paragraph("• Administer KVM virtualization and Docker/Git workflows; support deployment troubleshooting.")
-        doc.add_paragraph("• Write Python and Bash automation scripts to remove repetitive operational workflows.")
+        custom_ex = [
+            e for e in (resume_data.get("optimized_experience") or [])
+            if isinstance(e, dict) and e.get("company") and "acme cloud" not in str(e.get("company")).lower()
+        ]
+        if custom_ex:
+            for exp in custom_ex[:2]:
+                comp_loc = f"{exp.get('company')}" + (f", {exp.get('location')}" if exp.get("location") else "")
+                dates = " - ".join([x for x in [exp.get("start_date"), exp.get("end_date")] if x]) or "Recent"
+                doc.add_paragraph(f"{exp.get('title') or 'Engineer'} | {comp_loc} ({dates})")
+                for b in (exp.get("bullet_points") or [])[:5]:
+                    doc.add_paragraph(f"• {b}")
+        else:
+            doc.add_paragraph("• Administered and tested production Linux applications, APIs, databases, and automation scripts.")
 
         doc.add_heading("KEY PROJECTS", level=1)
         doc.add_paragraph("Incremental Backup & Disaster Recovery Agent | Python, Linux, ext4/NTFS")

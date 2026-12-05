@@ -115,6 +115,9 @@ async def dispatch_founder_outreach(
         logger.error(f"Failed to dispatch founder outreach: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to dispatch founder email: {str(e)}")
 
+from app.services.candidate_identity import load_candidate_identity, build_resume_doc_data
+from app.services.document_generator import document_generator
+
 @router.get("/founders/{founder_id}/resume")
 async def download_founder_resume(
     founder_id: str,
@@ -125,15 +128,21 @@ async def download_founder_resume(
     if not recruiter:
         raise HTTPException(status_code=404, detail="Founder not found")
     
+    identity = await load_candidate_identity(db, user=current_user)
     clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', recruiter.company_name).strip('_')
-    resume_path = os.path.join(settings.GENERATED_RESUMES_DIR, f"Candidate_{clean_comp}_Resume.pdf")
+    filename = f"{identity['file_prefix']}_{clean_comp}_Resume.pdf"
+    resume_path = os.path.join(settings.GENERATED_RESUMES_DIR, filename)
     if not os.path.exists(resume_path):
-        raise HTTPException(status_code=404, detail="Tailored resume not generated yet")
+        os.makedirs(settings.GENERATED_RESUMES_DIR, exist_ok=True)
+        document_generator.generate_pdf(
+            build_resume_doc_data(identity, recruiter.company_name, "Cloud & Infrastructure Engineer"),
+            resume_path,
+        )
 
     return FileResponse(
         resume_path,
         media_type="application/pdf",
-        filename=f"Candidate_{clean_comp}_Resume.pdf"
+        filename=filename
     )
 
 @router.post("/find-for-job/{job_id}", response_model=List[RecruiterResponse])

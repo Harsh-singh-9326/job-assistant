@@ -12,6 +12,11 @@ from app.models.user import User
 from app.models.profile import UserProfile
 from app.services.document_generator import document_generator
 from app.services.email_service import email_service
+from app.services.candidate_identity import (
+    load_candidate_identity,
+    build_resume_doc_data,
+)
+from app.services.email_composer_service import compose_founder_cold_email
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -28,7 +33,7 @@ STARTUP_FOUNDER_SIGNALS = [
         "linkedin_url": "https://www.linkedin.com/in/harshit-joshi-kubescale",
         "location": "Bengaluru / Remote - India",
         "fit_headline": "99% Fit • KVM Hypervisors & Linux Virtualization",
-        "fit_rationale": "KubeScale is building automated bare-metal KVM hypervisors. the candidate's background managing 800+ VMs and KVM virtualization at Acme Cloud Systems is a 1-to-1 match for their core engineering needs.",
+        "fit_rationale": "KubeScale is building automated bare-metal KVM hypervisors — direct 1-to-1 match for production VM management and Linux virtualization experience.",
         "recent_signal": "Recently raised $2.5M Seed round from Peak XV to expand cloud virtualization engineering.",
         "required_skills": ["Linux", "KVM", "Kubernetes", "Python", "Virtualization"]
     },
@@ -146,38 +151,24 @@ class BackdoorStartupService:
     def generate_founder_cold_email(
         self,
         signal: Dict[str, Any],
-        candidate_name: str = "Alex Sharma",
-        candidate_email: str = "alex.sharma@example.com",
-        candidate_phone: str = "+91 9876543210"
+        candidate_name: str = "Candidate",
+        candidate_email: str = "",
+        candidate_phone: str = "",
+        identity: Optional[Dict[str, Any]] = None,
     ) -> Tuple[str, str]:
-        """Crafts a compelling, high-converting cold email tailored specifically to the founder."""
-        first_name = signal["founder_name"].split()[0]
-        company = signal["company_name"]
-        domain = signal["domain"]
-        stage = signal.get("stage", "high-growth startup")
-
-        subject = f"Regarding {company} Cloud & Linux Infrastructure - {candidate_name}"
-        if len(subject) > 70:
-            subject = f"{company} Infrastructure | {candidate_name}"
-
-        body = (
-            f"Dear {first_name},\n\n"
-            f"I’ve been following {company}’s work in {domain.lower()} ({stage}). "
-            f"Your focus on reliable, high-performance systems really resonated with my background.\n\n"
-            f"I am currently a Linux Administrator at Acme Cloud Systems in Mumbai, where I maintain 800+ virtual machines "
-            f"and manage 40+ backup servers across KVM-based Linux environments. I noticed your team is scaling its infrastructure, "
-            f"and my hands-on background in Linux server diagnostics, KVM virtualization, AWS, Docker container workflows, and "
-            f"automated shell scripting directly maps to the operational challenges your platform faces.\n\n"
-            f"I have attached my tailored 1-page ATS resume for your review. Would you be open to a quick 10-minute conversation "
-            f"this week to discuss how I can help maintain high availability and reliability for {company}?\n\n"
-            f"Best regards,\n"
-            f"{candidate_name}\n"
-            f"Linux Administrator | DevOps\n"
-            f"{candidate_phone} | {candidate_email}\n"
-            f"LinkedIn: https://www.linkedin.com/in/alex-sharma | GitHub: https://github.com/alex-sharma\n"
-            f"Portfolio: https://alexsharma.dev"
-        )
-        return subject, body
+        """Crafts a compelling, role/domain-adapted founder cold email strictly from verified identity."""
+        resolved_identity = identity or {
+            "full_name": candidate_name,
+            "email": candidate_email,
+            "phone": candidate_phone,
+            "current_role": "Software & Cloud Infrastructure Engineer",
+            "current_company": "",
+            "years_of_experience": 1.0,
+            "skills": signal.get("required_skills") or ["Linux", "AWS", "Docker", "Python"],
+            "experiences": [],
+            "projects": [],
+        }
+        return compose_founder_cold_email(signal=signal, identity=resolved_identity)
 
     async def harvest_startup_founders(
         self,
@@ -188,35 +179,25 @@ class BackdoorStartupService:
         Discovers, extracts, scores, and persists startup founder leads into the Recruiter & Outreach pipeline.
         Generates tailored 1-page ATS resumes and drafts founder-addressed cold pitches.
         """
-        user = None
-        if user_id:
-            user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+        identity = await load_candidate_identity(db, user_id=user_id)
 
         saved_founders = []
 
         for sig in STARTUP_FOUNDER_SIGNALS:
             clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', sig["company_name"]).strip('_')
-            resume_filename = f"Candidate_{clean_comp}_Resume.pdf"
+            resume_filename = f"{identity['file_prefix']}_{clean_comp}_Resume.pdf"
             resume_path = os.path.join(settings.GENERATED_RESUMES_DIR, resume_filename)
 
             # Generate tailored 1-page ATS resume if missing
             if not os.path.exists(resume_path):
-                resume_data = {
-                    "full_name": "ALEX SHARMA",
-                    "email": "alex.sharma@example.com",
-                    "phone": "+91 9876543210",
-                    "location": "Mumbai, India",
-                    "company": sig["company_name"],
-                    "role": "Cloud & Linux Infrastructure Specialist",
-                    "targeted_summary": (
-                        f"Linux Administrator with production experience maintaining 800+ VMs and 40+ backup servers. "
-                        f"Specialized in KVM virtualization, Docker containers, AWS cloud services, and shell automation "
-                        f"tailored for {sig['company_name']} ({sig['stage']})."
-                    )
-                }
+                resume_data = build_resume_doc_data(
+                    identity=identity,
+                    company=sig["company_name"],
+                    role="Cloud & Infrastructure Engineer",
+                )
                 document_generator.generate_pdf(resume_data, resume_path)
 
-            subject, body = self.generate_founder_cold_email(sig)
+            subject, body = self.generate_founder_cold_email(sig, identity=identity)
 
             # Check if recruiter record exists
             stmt = select(Recruiter).where(
@@ -260,6 +241,12 @@ class BackdoorStartupService:
                 )
                 db.add(msg)
                 await db.flush()
+            else:
+                stale_blob = f"{msg.subject or ''} {msg.body or ''}".lower()
+                if any(tok in stale_blob for tok in ("alex sharma", "alex.sharma@", "acme cloud", "alexsharma.dev")):
+                    msg.subject = subject
+                    msg.body = body
+                    await db.flush()
 
             saved_founders.append({
                 "id": recruiter.id,
@@ -303,6 +290,8 @@ class BackdoorStartupService:
         if not recruiters:
             return await self.harvest_startup_founders(db, user_id=user_id)
 
+        identity = await load_candidate_identity(db, user_id=user_id)
+        updated_stale = False
         results = []
         for r in recruiters:
             # Match back to signal metadata
@@ -316,9 +305,26 @@ class BackdoorStartupService:
             )
             msg = (await db.execute(msg_stmt)).scalars().first()
 
+            sig_payload = matched_sig or {
+                "company_name": r.company_name,
+                "founder_name": r.full_name,
+                "domain": "Cloud Infrastructure",
+                "stage": "Funded Startup",
+            }
+            fresh_sub, fresh_bdy = self.generate_founder_cold_email(sig_payload, identity=identity)
+            if msg and any(tok in f"{msg.subject or ''} {msg.body or ''}".lower() for tok in ("alex sharma", "alex.sharma@", "acme cloud", "alexsharma.dev")):
+                msg.subject = fresh_sub
+                msg.body = fresh_bdy
+                updated_stale = True
+
             clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', r.company_name).strip('_')
-            resume_filename = f"Candidate_{clean_comp}_Resume.pdf"
+            resume_filename = f"{identity['file_prefix']}_{clean_comp}_Resume.pdf"
             resume_path = os.path.join(settings.GENERATED_RESUMES_DIR, resume_filename)
+            if not os.path.exists(resume_path):
+                document_generator.generate_pdf(
+                    build_resume_doc_data(identity, r.company_name, "Cloud & Infrastructure Engineer"),
+                    resume_path,
+                )
 
             results.append({
                 "id": r.id,
@@ -332,16 +338,19 @@ class BackdoorStartupService:
                 "linkedin_url": r.linkedin_url,
                 "location": matched_sig["location"] if matched_sig else "India / Remote",
                 "fit_headline": matched_sig["fit_headline"] if matched_sig else "98% Fit • Linux & Cloud",
-                "fit_rationale": matched_sig["fit_rationale"] if matched_sig else "Direct match for the candidate's 800+ VMs and Linux administration background.",
+                "fit_rationale": matched_sig["fit_rationale"] if matched_sig else "Direct match for production infrastructure & Linux administration background.",
                 "recent_signal": matched_sig["recent_signal"] if matched_sig else "Active startup scaling cloud engineering.",
                 "required_skills": matched_sig["required_skills"] if matched_sig else ["Linux", "AWS", "Docker"],
-                "subject": msg.subject if msg else f"Regarding {r.company_name} Infrastructure - Alex Sharma",
-                "body": msg.body if msg else "",
+                "subject": msg.subject if msg else fresh_sub,
+                "body": msg.body if msg else fresh_bdy,
                 "resume_path": resume_path,
                 "has_resume": bool(os.path.exists(resume_path)),
                 "status": msg.status if msg else "drafted",
                 "sent_at": msg.sent_at.isoformat() if msg and msg.sent_at else None
             })
+
+        if updated_stale:
+            await db.commit()
 
         return results
 
@@ -358,21 +367,19 @@ class BackdoorStartupService:
         if not recruiter or not recruiter.email:
             raise ValueError("Founder record not found or direct email is not configured.")
 
-        # Ensure tailored resume exists
+        identity = await load_candidate_identity(db, user=user)
+
+        # Ensure tailored resume exists under real candidate filename
         clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', recruiter.company_name).strip('_')
-        resume_filename = f"Candidate_{clean_comp}_Resume.pdf"
+        resume_filename = f"{identity['file_prefix']}_{clean_comp}_Resume.pdf"
         resume_path = os.path.join(settings.GENERATED_RESUMES_DIR, resume_filename)
 
         if not os.path.exists(resume_path):
-            resume_data = {
-                "full_name": "ALEX SHARMA",
-                "email": "alex.sharma@example.com",
-                "phone": "+91 9876543210",
-                "location": "Mumbai, India",
-                "company": recruiter.company_name,
-                "role": "Cloud & Linux Infrastructure Specialist",
-                "targeted_summary": f"Linux Administrator with production experience maintaining 800+ VMs and 40+ backup servers. Specialized in KVM virtualization, Docker, and AWS infrastructure."
-            }
+            resume_data = build_resume_doc_data(
+                identity=identity,
+                company=recruiter.company_name,
+                role="Cloud & Infrastructure Engineer",
+            )
             document_generator.generate_pdf(resume_data, resume_path)
 
         # Get or create message
@@ -390,7 +397,7 @@ class BackdoorStartupService:
             "founder_name": recruiter.full_name,
             "domain": "Cloud Infrastructure",
             "stage": "Funded Startup"
-        })
+        }, identity=identity)
 
         final_sub = custom_subject.strip() if custom_subject and custom_subject.strip() else (msg.subject if msg else default_sub)
         final_bdy = custom_body.strip() if custom_body and custom_body.strip() else (msg.body if msg else default_bdy)
@@ -410,7 +417,8 @@ class BackdoorStartupService:
 
         cred = json.loads(decrypt_credential(smtp_cfg.encrypted_credentials))
         from_email = cred["username"]
-        from_name = cred.get("from_name", "Alex Sharma")
+        raw_from_name = (cred.get("from_name") or "").strip()
+        from_name = raw_from_name if raw_from_name and "alex sharma" not in raw_from_name.lower() else identity["full_name"]
 
         # Live SMTP Dispatch with Resume Attached
         email_service.send_email(

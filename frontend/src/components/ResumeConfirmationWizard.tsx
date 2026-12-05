@@ -39,32 +39,25 @@ interface ResumeConfirmationWizardProps {
   onComplete?: () => void;
 }
 
-const SAMPLE_RESUME_TEXT = `Alex Sharma
-Linux Administrator | DevOps | Cloud Infrastructure | Automation
-alex.sharma@example.com | +91 9876543210 | Mumbai, India | LinkedIn | GitHub | Portfolio
+const SAMPLE_RESUME_TEXT = `Candidate Name
+Software & Cloud Infrastructure Engineer
+candidate@example.com | +91 9000000000 | Mumbai, India | LinkedIn | GitHub | Portfolio
 
 PROFESSIONAL SUMMARY
-Linux Administrator with about 1 year of hands-on experience running production Linux and KVM environments (800+ VMs, 40+ backup servers). Strong in virtualization, networking, incident resolution and Python/Bash automation, with working knowledge of Docker, Kubernetes, CI/CD, Terraform and AWS.
+Hands-on engineer with experience across Linux systems, Python automation, SQL databases, REST APIs, and cloud infrastructure.
 
 SKILLS
-Operating Systems & Virtualization: Linux (RHEL/Ubuntu), KVM, Bash, Windows basics
-Cloud & IaC: AWS (EC2, S3, VPC, IAM, RDS, Route 53, CloudWatch), Terraform, Ansible, CloudFormation
-Containers & CI/CD: Docker, Kubernetes, Helm, Jenkins, GitHub Actions, GitLab CI/CD, ArgoCD, Git
-Monitoring: Prometheus, Grafana, ELK Stack, Datadog
-Networking: TCP/IP, DNS, HTTP/HTTPS, VLAN, bridge networking, load balancers, WireGuard VPN
-Scripting & Databases: Python, Bash, PowerShell, MySQL, PostgreSQL, MongoDB
+Operating Systems & Scripting: Linux, Python, Bash
+Cloud & DevOps: AWS, Docker, Kubernetes, CI/CD, Git
+Databases: PostgreSQL, MySQL
 
 PROFESSIONAL EXPERIENCE
-Linux Administrator | Acme Cloud Systems, Mumbai   Oct 2025 - Present
-• Monitor and maintain 800+ virtual machines across Linux production environments in an Agile setup.
-• Manage 40+ backup servers; reduce node-down incidents through root-cause troubleshooting.
-• Administer KVM virtualization and Docker/Git workflows; support deployment troubleshooting.
-• Diagnose VLAN, DNS and connectivity issues; participate in on-call rotation.
-• Write Python and Bash automation to remove repetitive operational work.
+Systems Engineer | Tech Solutions, Mumbai   Oct 2025 - Present
+• Maintain production infrastructure, automate deployments, and troubleshoot incidents in Agile workflows.
+• Write Python and Bash automation scripts and administer SQL databases.
 
 EDUCATION
-M.Sc. Computer Science, Patkar Varde College, Mumbai University 2024 - 2026
-B.Sc. Computer Science, LN College of Management and Technology, Mumbai University 2020 - 2023`;
+B.Sc. Computer Science 2020 - 2023`;
 
 export default function ResumeConfirmationWizard({
   initialProfile,
@@ -130,23 +123,23 @@ export default function ResumeConfirmationWizard({
   const [securityClearance, setSecurityClearance] = useState('No');
   const [nonCompeteOrConvictions, setNonCompeteOrConvictions] = useState('No');
 
-  // Populate extracted data strictly from resume without dummy fallbacks
+  // Populate extracted data strictly from resume without demo fallbacks
   const populateDetails = (extracted: any, aboutMe: any) => {
     const user = getUser();
-    const candidateName = extracted.full_name || user?.full_name || 'Alex Sharma';
+    const candidateName = extracted.full_name || user?.full_name || '';
     setFullName(candidateName);
-    setHeadline(extracted.headline || aboutMe?.current_role || 'Linux Administrator | Cloud & DevOps Specialist');
-    setEmail(extracted.email || user?.email || 'alex.sharma@example.com');
-    setPhone(extracted.phone || user?.phone || '+91 9876543210');
-    setLocation(extracted.location || 'Mumbai, India');
+    setHeadline(extracted.headline || aboutMe?.current_role || '');
+    setEmail(extracted.email || user?.email || '');
+    setPhone(extracted.phone || user?.phone || '');
+    setLocation(extracted.location || '');
     
-    setPortfolioUrl(extracted.portfolio_url || 'https://alexsharma.dev');
-    setLinkedinUrl(extracted.linkedin_url || 'https://www.linkedin.com/in/alex-sharma');
-    setGithubUrl(extracted.github_url || 'https://github.com/alex-sharma');
+    setPortfolioUrl(extracted.portfolio_url || '');
+    setLinkedinUrl(extracted.linkedin_url || '');
+    setGithubUrl(extracted.github_url || '');
     
     setSummary(extracted.summary || aboutMe?.tell_about_yourself || '');
     setTotalYearsExp(extracted.years_of_experience ?? aboutMe?.total_years_experience ?? 1);
-    setCurrentRole(extracted.headline || aboutMe?.current_role || 'Linux Administrator');
+    setCurrentRole(extracted.headline || aboutMe?.current_role || '');
 
     if (extracted.skills && Array.isArray(extracted.skills)) {
       setSkills(
@@ -164,56 +157,19 @@ export default function ResumeConfirmationWizard({
     if (extracted.experiences && Array.isArray(extracted.experiences) && extracted.experiences.length > 0) {
       setExperiences(extracted.experiences);
     } else {
-      setExperiences([
-        {
-          title: 'Linux Administrator',
-          company: 'Acme Cloud Systems',
-          location: 'Mumbai, India',
-          start_date: 'Oct 2025',
-          end_date: 'Present',
-          is_current: 'true',
-          bullet_points: [
-            'Monitor and maintain 800+ virtual machines across Linux production environments in an Agile setup.',
-            'Manage 40+ backup servers ensuring high availability and zero unplanned data loss.',
-            'Automate routine health-checks and administrative tasks with Python and Bash scripts.'
-          ]
-        }
-      ]);
+      setExperiences([]);
     }
 
     if (extracted.projects && Array.isArray(extracted.projects) && extracted.projects.length > 0) {
       setProjects(extracted.projects);
     } else {
-      setProjects([
-        {
-          name: 'Incremental Backup & Disaster Recovery Agent',
-          technologies: ['Python', 'Go', 'Linux', 'ext4/NTFS'],
-          highlights: [
-            'Built an agent that captures only changed data using file-system operations and system calls.',
-            'Automated backup scheduling and monitoring across ext4 and NTFS volumes.',
-            'Protects 200+ machines with automated recovery.'
-          ]
-        }
-      ]);
+      setProjects([]);
     }
 
     if (extracted.educations && Array.isArray(extracted.educations) && extracted.educations.length > 0) {
       setEducations(extracted.educations);
     } else {
-      setEducations([
-        {
-          degree: 'M.Sc. Computer Science',
-          institution: 'Patkar Varde College, Mumbai University',
-          start_year: '2024',
-          end_year: '2026'
-        },
-        {
-          degree: 'B.Sc. Computer Science',
-          institution: 'LN College of Management and Technology, Mumbai University',
-          start_year: '2020',
-          end_year: '2023'
-        }
-      ]);
+      setEducations([]);
     }
 
     if (extracted.certifications && Array.isArray(extracted.certifications)) {
@@ -807,7 +763,7 @@ export default function ResumeConfirmationWizard({
                     type="text"
                     value={portfolioUrl}
                     onChange={(e) => setPortfolioUrl(e.target.value)}
-                    placeholder="https://alexsharma.dev"
+                    placeholder="https://your-portfolio.dev"
                     className="w-full p-2.5 rounded-xl border border-emerald-500/40 bg-slate-950 text-emerald-300 text-xs sm:text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
                   />
                 </div>
@@ -818,7 +774,7 @@ export default function ResumeConfirmationWizard({
                     type="text"
                     value={linkedinUrl}
                     onChange={(e) => setLinkedinUrl(e.target.value)}
-                    placeholder="https://www.linkedin.com/in/alex-sharma"
+                    placeholder="https://www.linkedin.com/in/your-profile"
                     className="w-full p-2.5 rounded-xl border border-slate-700 bg-slate-950 text-blue-300 text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
                   />
                 </div>
@@ -829,7 +785,7 @@ export default function ResumeConfirmationWizard({
                     type="text"
                     value={githubUrl}
                     onChange={(e) => setGithubUrl(e.target.value)}
-                    placeholder="https://github.com/alex-sharma"
+                    placeholder="https://github.com/your-username"
                     className="w-full p-2.5 rounded-xl border border-slate-700 bg-slate-950 text-slate-200 text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
                   />
                 </div>
@@ -979,7 +935,7 @@ export default function ResumeConfirmationWizard({
                           type="text"
                           value={exp.company || ''}
                           onChange={(e) => handleUpdateExperience(expIdx, 'company', e.target.value)}
-                          placeholder="e.g. Acme Cloud Systems"
+                          placeholder="e.g. Company Name"
                           className="w-full p-2 bg-slate-900 rounded-lg border border-slate-700 text-blue-400 font-bold text-xs"
                         />
                       </div>

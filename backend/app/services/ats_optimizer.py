@@ -15,6 +15,16 @@ from app.models.resume import TailoredResume
 from app.models.application import Application
 from app.services.llm_provider import llm_service
 from app.services.document_generator import document_generator
+from app.services.candidate_identity import (
+    load_candidate_identity,
+    build_resume_doc_data,
+)
+from app.services.email_composer_service import (
+    compose_application_email_sync,
+    detect_role_track,
+    _select_track_evidence,
+    _extract_jd_tools,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -124,44 +134,51 @@ class ATSResumeOptimizer:
         }}
         """
         
+        identity = await load_candidate_identity(db, user=user)
+        if not skills_by_cat and identity.get("skills_by_category"):
+            skills_by_cat = identity["skills_by_category"]
+        if not experiences_raw and identity.get("experiences"):
+            experiences_raw = identity["experiences"]
+        if not educations_raw and identity.get("educations"):
+            educations_raw = identity["educations"]
+        if not certifications_raw and identity.get("certifications"):
+            certifications_raw = identity["certifications"]
+
+        has_live_llm = bool(getattr(settings, "OPENAI_API_KEY", None) or getattr(settings, "ANTHROPIC_API_KEY", None))
         try:
+            if not has_live_llm:
+                raise RuntimeError("Using role-adaptive deterministic optimizer offline")
             optimized_data = await llm_service.generate_json(prompt, system_prompt)
         except Exception as e:
-            logger.error(f"Error calling LLM for ATS optimization: {e}")
-            optimized_data = self._build_deterministic_optimization(user, profile, job, exp_list)
+            logger.debug(f"ATS optimization deterministic/fallback path: {e}")
+            optimized_data = self._build_deterministic_optimization(user, profile, job, exp_list, identity=identity)
             
         if not optimized_data.get("optimized_experience"):
             optimized_data["optimized_experience"] = experiences_raw
             
-        targeted_summary = optimized_data.get("targeted_summary") or profile.summary or f"DevOps & Cloud Engineer specialized in Linux systems, KVM virtualization, and AWS infrastructure."
+        targeted_summary = (
+            optimized_data.get("targeted_summary")
+            or identity.get("summary")
+            or f"Engineer skilled in {', '.join(identity.get('skills', [])[:5]) or 'Linux, Python, and cloud systems'}."
+        )
         optimized_exp = optimized_data.get("optimized_experience") or experiences_raw
         highlighted_skills = optimized_data.get("highlighted_skills") or [
             {"category": k, "skills": v} for k, v in skills_by_cat.items()
         ]
-        cover_letter = optimized_data.get("cover_letter_text") or self._generate_default_cover_letter(user, profile, job)
-        
-        # Primary candidate email for outreach & resumes
-        candidate_email = user.email or "alex.sharma@example.com"
+        cover_letter = optimized_data.get("cover_letter_text") or self._generate_default_cover_letter(
+            user, profile, job, identity=identity
+        )
 
-        doc_data = {
-            "full_name": user.full_name or "ALEX SHARMA",
-            "email": candidate_email,
-            "phone": profile.phone or "+91 9876543210",
-            "location": profile.location or "Mumbai, India",
-            "linkedin_url": profile.linkedin_url or "https://www.linkedin.com/in/alex-sharma",
-            "github_url": profile.github_url or "https://github.com/alex-sharma",
-            "portfolio_url": "https://alexsharma.dev",
-            "role": job.title,
-            "company": job.company_name,
-            "targeted_summary": targeted_summary,
-            "highlighted_skills": highlighted_skills,
-            "optimized_experience": optimized_exp,
-            "projects": profile.projects or [],
-            "certifications": certifications_raw,
-            "educations": educations_raw
-        }
+        doc_data = build_resume_doc_data(
+            identity=identity,
+            company=job.company_name,
+            role=job.title,
+            targeted_summary=targeted_summary,
+            highlighted_skills=highlighted_skills,
+            optimized_experience=optimized_exp,
+        )
         
-        cand_name = re.sub(r'[^a-zA-Z0-9]+', '_', (user.full_name or "Candidate").strip()).strip('_')
+        cand_name = identity["file_prefix"]
         org_name = re.sub(r'[^a-zA-Z0-9]+', '_', (job.company_name or "Company").strip()).strip('_')
         role_name = re.sub(r'[^a-zA-Z0-9]+', '_', (job.title or "Role").strip()).strip('_')
         
@@ -217,53 +234,81 @@ class ATSResumeOptimizer:
         await db.refresh(tailored_resume)
         return tailored_resume
 
-    def _build_deterministic_optimization(self, user: User, profile: UserProfile, job: JobPosting, exp_list: List[ProfileExperience]) -> Dict[str, Any]:
-        summary = (
-            f"Results-oriented Cloud & DevOps Engineer with hands-on experience in production Linux environments, "
-            f"KVM virtualization, AWS infrastructure, and automated CI/CD pipelines. "
-            f"Proven ability to streamline deployments, maintain 800+ VM fleets, and automate operations."
-        )
-        skills = [
-            {"category": "Cloud & Infrastructure", "skills": ["AWS (EC2, S3, IAM, VPC, CloudWatch)", "KVM Virtualization", "Linux (RHEL/Ubuntu)"]},
-            {"category": "DevOps & Automation", "skills": ["Docker", "Kubernetes", "CI/CD", "Terraform", "GitHub Actions", "Ansible"]},
-            {"category": "Networking & Scripting", "skills": ["Python", "Bash", "WireGuard VPN", "TCP/IP", "DNS", "VLAN", "Prometheus", "Grafana"]}
-        ]
+    def _build_deterministic_optimization(
+        self,
+        user: User,
+        profile: UserProfile,
+        job: JobPosting,
+        exp_list: List[ProfileExperience],
+        identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        ident = identity or {}
+        track = detect_role_track(job.title or "", job.description_raw or "")
+        jd_tools = _extract_jd_tools(job.description_raw or "")
+        evidence = _select_track_evidence(track, ident, jd_tools) if ident else None
+
+        if evidence:
+            summary = f"{evidence['role_pitch']} Focused on delivering reliable outcomes for {job.company_name}'s {job.title} initiatives."
+            skills = [{"category": "Role-Aligned Skills", "skills": evidence["matched_skills"]}]
+            for cat, vals in (ident.get("skills_by_category") or {}).items():
+                if vals:
+                    skills.append({"category": cat, "skills": vals})
+            skills = skills[:5]
+        else:
+            summary = (
+                f"Results-oriented engineer with hands-on production experience in Linux systems, "
+                f"Python automation, databases, and scalable infrastructure tailored for {job.company_name}."
+            )
+            skills = [
+                {"category": "Core Engineering", "skills": ["Python", "Linux", "Docker", "REST APIs", "SQL", "Git"]},
+                {"category": "Cloud & DevOps", "skills": ["AWS", "CI/CD", "Kubernetes", "Terraform", "Ansible"]},
+            ]
+
+        opt_exps = [
+            {
+                "company": exp.company,
+                "title": exp.title,
+                "location": exp.location,
+                "start_date": exp.start_date,
+                "end_date": exp.end_date,
+                "bullet_points": exp.bullet_points or ([exp.description] if exp.description else []),
+            }
+            for exp in exp_list
+        ] or (ident.get("experiences") or [])
+
         return {
             "targeted_summary": summary,
             "highlighted_skills": skills,
-            "optimized_experience": [
-                {
-                    "company": exp.company,
-                    "title": exp.title,
-                    "location": exp.location,
-                    "start_date": exp.start_date,
-                    "end_date": exp.end_date,
-                    "bullet_points": exp.bullet_points or [
-                        "Administered 800+ production Linux virtual machines and KVM hypervisors, maintaining 99.9% uptime.",
-                        "Automated system maintenance routines and deployment troubleshooting using Python and Bash scripts."
-                    ]
-                }
-                for exp in exp_list
-            ],
-            "cover_letter_text": self._generate_default_cover_letter(user, profile, job)
+            "optimized_experience": opt_exps,
+            "cover_letter_text": self._generate_default_cover_letter(user, profile, job, identity=ident),
         }
 
-    def _generate_default_cover_letter(self, user: User, profile: UserProfile, job: JobPosting) -> str:
-        candidate_email = user.email or "alex.sharma@example.com"
-        return f"""Dear Hiring Team at {job.company_name},
+    def _generate_default_cover_letter(
+        self,
+        user: User,
+        profile: UserProfile,
+        job: JobPosting,
+        identity: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        if identity:
+            _, body = compose_application_email_sync(
+                identity=identity,
+                job_title=job.title or "Role",
+                company_name=job.company_name or "Company",
+                description=job.description_raw or "",
+                channel_hint="cover_letter",
+            )
+            return body
 
-I am writing to express my enthusiasm for the {job.title} opportunity at {job.company_name}.
-
-With hands-on background in AWS cloud infrastructure, Linux systems administration, and automated CI/CD deployment pipelines, I have developed a strong foundation in building scalable, reliable environments. My practical work with containerization (Docker, Kubernetes) and server automation directly complements the technical requirements outlined in your job listing.
-
-I am particularly drawn to {job.company_name}'s focus on engineering excellence and high-availability operations. I welcome the opportunity to discuss how my technical skills and enthusiasm for infrastructure automation can contribute to your team.
-
-Thank you for your time and consideration.
-
-Sincerely,
-{user.full_name or 'Alex Sharma'}
-{candidate_email}
-+91 9876543210
-"""
+        from app.services.candidate_identity import build_candidate_identity
+        ident = build_candidate_identity(user=user, profile=profile)
+        _, body = compose_application_email_sync(
+            identity=ident,
+            job_title=job.title or "Role",
+            company_name=job.company_name or "Company",
+            description=job.description_raw or "",
+            channel_hint="cover_letter",
+        )
+        return body
 
 ats_optimizer = ATSResumeOptimizer()

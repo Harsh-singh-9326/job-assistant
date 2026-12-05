@@ -58,6 +58,12 @@ export default function LinkedInOutreachPage() {
   const [dispatchSuccess, setDispatchSuccess] = useState<string | null>(null);
   const [savingDraft, setSavingDraft] = useState(false);
   const [downloadingResume, setDownloadingResume] = useState<string | null>(null);
+  const [candidateProfile, setCandidateProfile] = useState<{
+    name: string;
+    email: string;
+    phone: string;
+    headline: string;
+  }>({ name: 'Your Profile', email: '', phone: '', headline: '' });
 
   const loadData = async () => {
     try {
@@ -69,10 +75,21 @@ export default function LinkedInOutreachPage() {
       if (statusFilter !== 'all') params.status = statusFilter;
       if (minScoreFilter !== null) params.min_score = minScoreFilter;
 
-      const [postsRes, msgsRes] = await Promise.all([
+      const [postsRes, msgsRes, meRes, profRes] = await Promise.all([
         api.getLinkedInPosts(params).catch(() => []),
-        api.getOutreachMessages().catch(() => ({ items: [] }))
+        api.getOutreachMessages().catch(() => ({ items: [] })),
+        api.getMe().catch(() => null),
+        api.getProfile().catch(() => null),
       ]);
+      if (meRes || profRes) {
+        const expName = meRes?.full_name || profRes?.onboarding_data?.resume?.extracted_name || 'Your Profile';
+        setCandidateProfile({
+          name: expName,
+          email: meRes?.email || '',
+          phone: profRes?.phone || '',
+          headline: profRes?.headline || 'Verified Profile',
+        });
+      }
       setPosts(postsRes);
       const liMsgs = (msgsRes.items || []).filter((m: any) =>
         m.channel?.includes('linkedin')
@@ -105,9 +122,10 @@ export default function LinkedInOutreachPage() {
   const handleDownloadResume = async (post: any) => {
     try {
       setDownloadingResume(post.id);
+      const cleanCand = candidateProfile.name.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Candidate';
       const cleanComp = post.company_name?.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Company';
       const cleanRole = post.extracted_job_title?.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Role';
-      await api.downloadLinkedInResume(post.id, `Candidate_${cleanComp}_${cleanRole}_Resume.pdf`);
+      await api.downloadLinkedInResume(post.id, `${cleanCand}_${cleanComp}_${cleanRole}_Resume.pdf`);
     } catch (err: any) {
       toast.error('Resume download failed', { description: err.message });
     } finally {
@@ -118,14 +136,15 @@ export default function LinkedInOutreachPage() {
   const openEmailModal = (post: any) => {
     setSelectedPostForEmail(post);
     setResumeChoice('tailored');
-    setCustomSubject(post.generated_email_subject || `Application for ${post.extracted_job_title} - Alex Sharma`);
+    const cName = candidateProfile.name !== 'Your Profile' ? candidateProfile.name : 'Candidate';
+    const cContact = [candidateProfile.phone, candidateProfile.email].filter(Boolean).join(' | ');
+    setCustomSubject(post.generated_email_subject || `Application for ${post.extracted_job_title} - ${cName}`);
     setCustomBody(
       post.generated_email_body ||
-      `Dear ${post.author_name?.split(' ')[0] || 'Hiring Team'},\n\n` +
-      `I am writing to apply for the ${post.extracted_job_title} role at ${post.company_name}, as shared on LinkedIn.\n\n` +
-      `With 1 year of production experience as a Linux Administrator managing 800+ VMs, KVM virtualization, and AWS cloud environments, I am confident in my ability to contribute to your engineering goals.\n\n` +
-      `I have attached my tailored 1-page ATS resume for your review.\n\n` +
-      `Best regards,\nAlex Sharma\n+91 9876543210 | alex.sharma@example.com`
+      `Hi ${post.author_name?.split(' ')[0] || 'Hiring Team'},\n\n` +
+      `Reaching out regarding the ${post.extracted_job_title} opening at ${post.company_name}. ` +
+      `I've attached my tailored resume for your review and would welcome a brief conversation on how my skills align with your team.\n\n` +
+      `Best regards,\n${cName}` + (cContact ? `\n${cContact}` : '')
     );
     setDispatchSuccess(null);
   };
@@ -245,7 +264,8 @@ export default function LinkedInOutreachPage() {
         </div>
 
         <div className="text-xs text-slate-500 font-medium hidden sm:block">
-          Candidate Profile: <strong className="text-slate-800">Alex Sharma (0-2 Yrs Linux/Cloud)</strong>
+          Candidate Profile: <strong className="text-slate-800">{candidateProfile.name}</strong>
+          {candidateProfile.email ? ` (${candidateProfile.email})` : ''}
         </div>
       </div>
 
@@ -784,7 +804,7 @@ export default function LinkedInOutreachPage() {
                       Tailored 1-Page ATS Resume Attached
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      Generated strictly with Alex Sharma&apos;s verified background (800+ VMs, Linux, KVM, AWS, Docker)
+                      Generated strictly from {candidateProfile.name}&apos;s verified resume &amp; profile
                     </div>
                   </div>
                 </div>

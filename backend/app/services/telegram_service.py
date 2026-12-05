@@ -25,6 +25,11 @@ from app.models.resume import TailoredResume
 from app.services.ats_checker_service import ats_checker_service
 from app.services.ats_optimizer import ats_optimizer
 from app.services.email_service import email_service
+from app.services.candidate_identity import load_candidate_identity
+from app.services.email_composer_service import (
+    compose_application_email,
+    compose_application_email_sync,
+)
 
 from app.core.logging import setup_logger
 logger = setup_logger("telegram_service")
@@ -356,86 +361,21 @@ class TelegramBotService:
             logger.error(f"Error extracting text from image with OCR: {e}")
             return ""
 
-    def generate_jd_tailored_pitch(self, job_title: str, company_name: str, description: str) -> Tuple[str, str]:
-        """Composes a 80-120 word pitch tailored to the specific tools and JD requirements of the role."""
-        jd_lower = (description or "").lower()
-        matched_tools = []
-        all_skills = [
-            "AWS", "Azure", "GCP", "Linux", "Ubuntu", "KVM", "Docker", "Kubernetes", "EKS", "ECS",
-            "Terraform", "Ansible", "CI/CD", "Jenkins", "GitHub Actions", "Python", "Bash",
-            "Prometheus", "Grafana", "Zabbix", "CloudWatch", "Virtualization", "Networking",
-            "DNS", "TCP/IP", "Load Balancers", "Nginx", "Git", "Helm"
-        ]
-        for tool in all_skills:
-            if tool.lower() in jd_lower:
-                matched_tools.append(tool)
-
-        tech_focus = ", ".join(matched_tools[:4]) if matched_tools else "Linux server administration, KVM virtualization, and AWS cloud infrastructure"
-
-        # Clean job title: remove newlines, hashtags, promotional slogans, emojis
-        clean_title = re.sub(r'[\r\n]+', ' ', job_title)
-        clean_title = re.sub(r'#[A-Za-z0-9_]+', '', clean_title)
-        clean_title = re.sub(r'(?i)build\s+your\s+future\s+(?:in\s+)?|transform\s+your\s+career\s+(?:in\s+)?|career\s+opportunity\s+(?:in\s+)?|we[\'’]?re\s+hiring|we\s+are\s+hiring|hiring\s+now|urgent\s+requirement', '', clean_title)
-        clean_title = re.sub(r'[\U00010000-\U0010ffff]|[\u2600-\u27bf]', '', clean_title).strip(' -:|•#!')
-        clean_title = " ".join(clean_title.split())
-
-        # If clean_title is a marketing slogan, headline banner, or excessively long, normalize to canonical role
-        title_lower = clean_title.lower()
-        is_headline = (
-            "!" in clean_title
-            or any(s in title_lower for s in ["future", "career", "join", "opportunity", "hiring", "unleash", "build", "the f", "urgent"])
-            or len(clean_title.split()) > 5
-            or ("&" in clean_title and not any(r in title_lower for r in ["engineer", "associate", "administrator", "specialist"]))
+    def generate_jd_tailored_pitch(
+        self,
+        job_title: str,
+        company_name: str,
+        description: str,
+        identity: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[str, str]:
+        """Composes a role-adaptive, non-templated application pitch grounded in real candidate facts."""
+        return compose_application_email_sync(
+            identity=identity or {},
+            job_title=job_title,
+            company_name=company_name,
+            description=description,
+            channel_hint="telegram",
         )
-        if is_headline:
-            if "devops" in title_lower:
-                clean_title = "Junior DevOps Engineer"
-            elif "cloud" in title_lower:
-                clean_title = "Cloud Infrastructure Engineer"
-            elif "linux" in title_lower:
-                clean_title = "Linux Administrator"
-            elif "sre" in title_lower or "reliability" in title_lower:
-                clean_title = "Site Reliability Engineer"
-            elif "platform" in title_lower:
-                clean_title = "Platform Engineer"
-            else:
-                clean_title = "DevOps Engineer"
-
-        if not clean_title or len(clean_title) < 3 or clean_title.startswith("http"):
-            clean_title = "DevOps Engineer"
-
-        # Clean company name: avoid using recruiter's personal name
-        is_person_name = False
-        parts = company_name.strip().split()
-        if len(parts) == 2 and all(p.isalpha() for p in parts):
-            if parts[0].title() == parts[0] and parts[1].title() == parts[1]:
-                if not any(k in company_name.lower() for k in ["tech", "labs", "systems", "soft", "corp", "inc", "ltd", "pvt", "solutions", "cloud", "infra", "services"]):
-                    is_person_name = True
-
-        if is_person_name or company_name in ["Tech Employer", "Company"] or any(f in company_name.lower() for f in ["we are", "we're", "hiring"]):
-            company_phrase = "your engineering team"
-            contribute_phrase = "your team"
-        else:
-            company_phrase = f"the {clean_title} position at {company_name}"
-            contribute_phrase = f"{company_name}'s team"
-
-        # Subject line guaranteed strictly single line with no \r or \n
-        email_subject = f"Application: {clean_title} - Alex Sharma"
-        email_subject = " ".join(email_subject.replace("\r", " ").replace("\n", " ").split()).strip()
-        email_body = (
-            f"Dear Hiring Team,\n\n"
-            f"I am writing to express my strong interest in {company_phrase}.\n\n"
-            f"I bring about 1 year of production experience as a Linux Administrator at Acme Cloud Systems, Mumbai, "
-            f"where I monitor and maintain 800+ virtual machines and manage 40+ backup servers across KVM-based Linux environments. "
-            f"My practical experience with {tech_focus} directly aligns with the technical requirements in your job description.\n\n"
-            f"I have attached my tailored 1-page ATS resume for your review and welcome the opportunity to discuss how I can contribute to {contribute_phrase}.\n\n"
-            f"Best regards,\n"
-            f"Alex Sharma\n"
-            f"Linux Administrator | DevOps\n"
-            f"+91 9876543210 | alex.sharma@example.com\n"
-            f"LinkedIn: https://www.linkedin.com/in/alex-sharma | GitHub: https://github.com/alex-sharma"
-        )
-        return email_subject, email_body
 
     async def extract_job_info_from_text(self, text: str) -> Dict[str, Any]:
         """Parser to extract Company, Role, Recruiter Email, Experience, and Apply Links from post/message, with web scraping & LinkedIn intelligence."""
@@ -1154,13 +1094,20 @@ class TelegramBotService:
                         caption=f"📄 <b>{resume_type_label}</b>\nRole: {job_title} @ {company_name}"
                     )
 
-                # 6. Prepare Action Buttons & Summary adhering to the candidate's master engineering prompt
-                candidate_email = "alex.sharma@example.com"
-                candidate_phone = "+91 9876543210"
-                candidate_name = "Alex Sharma"
+                # 6. Prepare Action Buttons & Summary using candidate's verified identity
+                identity = await load_candidate_identity(db, user=user)
+                candidate_email = identity["email"]
+                candidate_phone = identity["phone"]
+                candidate_name = identity["full_name"]
 
-                # Dynamically tailor pitch to match specific JD keywords & requirements
-                email_subject, email_body = self.generate_jd_tailored_pitch(job_title, company_name, description)
+                # Dynamically compose creative, role-adaptive pitch matching JD & candidate background
+                email_subject, email_body = await compose_application_email(
+                    identity=identity,
+                    job_title=job_title,
+                    company_name=company_name,
+                    description=description,
+                    channel_hint="telegram",
+                )
 
                 exp_min = parsed.get("exp_min", 0)
                 exp_max = parsed.get("exp_max", 2)
@@ -1329,6 +1276,11 @@ class TelegramBotService:
                     )
                     return
 
+                identity = await load_candidate_identity(db, user=user)
+                candidate_name = identity["full_name"]
+                candidate_email = identity["email"]
+                candidate_phone = identity["phone"]
+
                 # Attachment
                 attachment = None
                 if app_rec.tailored_resume_id:
@@ -1337,32 +1289,44 @@ class TelegramBotService:
                         attachment = tailored.pdf_path
 
                 if not attachment:
-                    # check user resume
-                    resume_query = select(ResumeDocument).where(ResumeDocument.user_id == user.id)
-                    resume_doc = (await db.execute(resume_query)).scalars().first()
-                    if resume_doc and resume_doc.file_path and os.path.exists(resume_doc.file_path):
-                        attachment = resume_doc.file_path
+                    prof = (await db.execute(select(UserProfile).where(UserProfile.user_id == user.id))).scalars().first()
+                    if prof:
+                        resume_query = select(ResumeDocument).where(ResumeDocument.profile_id == prof.id)
+                        resume_doc = (await db.execute(resume_query)).scalars().first()
+                        if resume_doc and resume_doc.file_path and os.path.exists(resume_doc.file_path):
+                            attachment = resume_doc.file_path
 
-                candidate_name = "Alex Sharma"
-                candidate_email = "alex.sharma@example.com"
-                candidate_phone = "+91 9876543210"
-
-                clean_cand = re.sub(r'[^a-zA-Z0-9]+', '_', candidate_name.strip()).strip('_')
+                clean_cand = re.sub(r'[^a-zA-Z0-9]+', '_', candidate_name.strip()).strip('_') or "Candidate"
                 clean_org = re.sub(r'[^a-zA-Z0-9]+', '_', (job.company_name or "Company").strip()).strip('_')[:30]
-                clean_role = re.sub(r'[\r\n]+', '_', (job.title or "DevOps_Engineer").strip())
+                clean_role = re.sub(r'[\r\n]+', '_', (job.title or "Engineer").strip())
                 clean_role = re.sub(r'[^a-zA-Z0-9]+', '_', clean_role).strip('_')[:40]
                 attachment_name = f"{clean_cand}_{clean_org}_{clean_role}_Resume.pdf"
 
                 attachment_bytes = None
                 if attachment and os.path.exists(attachment):
                     with open(attachment, "rb") as f:
-                        attachment_bytes = f.read()
+                        raw_att = f.read()
+                    if attachment.endswith(".enc"):
+                        from app.core.security import _cipher
+                        try:
+                            raw_att = _cipher.decrypt(raw_att)
+                        except Exception:
+                            pass
+                    attachment_bytes = raw_att
 
                 try:
                     cred = json.loads(decrypt_credential(smtp_cfg.encrypted_credentials))
+                    raw_from_name = (cred.get("from_name") or "").strip()
+                    from_name = raw_from_name if raw_from_name and "alex sharma" not in raw_from_name.lower() else candidate_name
 
-                    # Generate JD-tailored subject & body
-                    subject, body_text = self.generate_jd_tailored_pitch(job.title, job.company_name, job.description_raw or "")
+                    # Generate role-adaptive, creative subject & body from real identity
+                    subject, body_text = await compose_application_email(
+                        identity=identity,
+                        job_title=job.title,
+                        company_name=job.company_name,
+                        description=job.description_raw or "",
+                        channel_hint="telegram_smtp",
+                    )
                     subject = " ".join(subject.replace("\r", " ").replace("\n", " ").split()).strip()
                     recipient = "".join(recipient.replace("\r", "").replace("\n", "").split()).strip()
 
@@ -1374,7 +1338,7 @@ class TelegramBotService:
                         to_email=recipient,
                         subject=subject,
                         body_text=body_text,
-                        from_name=candidate_name,
+                        from_name=from_name,
                         use_tls=cred.get("use_tls", True),
                         use_ssl=cred.get("use_ssl", False),
                         attachment_bytes=attachment_bytes,

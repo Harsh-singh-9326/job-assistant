@@ -110,7 +110,7 @@ export default function RecruitersPage() {
   const openFounderModal = (f: any) => {
     setSelectedFounder(f);
     setCustomSubject(
-      f.subject || `Regarding ${f.company_name} Infrastructure - Alex Sharma`
+      f.subject || `Regarding ${f.company_name} Opportunity`
     );
     setCustomBody(f.body || '');
     setDispatchSuccess(null);

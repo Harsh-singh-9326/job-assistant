@@ -99,7 +99,7 @@ export default function ResumePage() {
       const [pRes, uRes] = await Promise.all([api.getProfile(), api.getMe()]);
       setProfile(pRes);
       setUser(uRes);
-      setFullName(uRes?.full_name || pRes?.onboarding_data?.resume?.extracted_name || 'Alex Sharma');
+      setFullName(uRes?.full_name || pRes?.onboarding_data?.resume?.extracted_name || '');
       setHeadline(pRes.headline || '');
       setSummary(pRes.summary || '');
       setPhone(pRes.phone || '');
@@ -460,7 +460,7 @@ export default function ResumePage() {
               type="text"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder="e.g. Alex Sharma"
+              placeholder="e.g. Full Name"
               className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-blue-500 font-semibold transition"
             />
           </div>
@@ -482,7 +482,7 @@ export default function ResumePage() {
               type="text"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="+91 9876543210"
+              placeholder="e.g. +91 9000000000"
               className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-blue-500 transition"
             />
           </div>
@@ -511,7 +511,7 @@ export default function ResumePage() {
               type="url"
               value={linkedinUrl}
               onChange={(e) => setLinkedinUrl(e.target.value)}
-              placeholder="https://www.linkedin.com/in/alex-sharma"
+              placeholder="https://www.linkedin.com/in/your-profile"
               className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-blue-500 font-mono transition"
             />
           </div>
@@ -529,7 +529,7 @@ export default function ResumePage() {
               type="url"
               value={githubUrl}
               onChange={(e) => setGithubUrl(e.target.value)}
-              placeholder="https://github.com/alex-sharma"
+              placeholder="https://github.com/your-username"
               className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-blue-500 font-mono transition"
             />
           </div>
@@ -547,7 +547,7 @@ export default function ResumePage() {
               type="url"
               value={portfolioUrl}
               onChange={(e) => setPortfolioUrl(e.target.value)}
-              placeholder="https://alexsharma.dev"
+              placeholder="https://your-portfolio.dev"
               className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-blue-500 font-mono transition"
             />
           </div>
@@ -745,7 +745,7 @@ export default function ResumePage() {
                     type="text"
                     value={exp.company || ''}
                     onChange={(e) => handleUpdateExperience(expIdx, 'company', e.target.value)}
-                    placeholder="e.g. Acme Cloud Systems"
+                    placeholder="e.g. Company Name"
                     className="w-full p-2 bg-white rounded-lg border border-slate-200 font-semibold text-blue-600"
                   />
                 </div>

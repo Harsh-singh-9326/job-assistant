@@ -152,10 +152,10 @@ class LLMProvider:
             return {
                 "headline": headline,
                 "summary": summary_clean,
-                "full_name": contact.get("name") or "Alex Sharma",
+                "full_name": contact.get("name") or "Candidate",
                 "email": contact.get("email"),
-                "phone": contact.get("phone") or "+91 9876543210",
-                "location": contact.get("location") or "Mumbai, India",
+                "phone": contact.get("phone") or "",
+                "location": contact.get("location") or "India",
                 "linkedin_url": contact.get("linkedin") or None,
                 "github_url": contact.get("github") or None,
                 "portfolio_url": contact.get("portfolio") or None,

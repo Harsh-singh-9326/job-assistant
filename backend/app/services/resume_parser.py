@@ -456,9 +456,9 @@ class ResumeParserService:
                 line_no_date = (line[:date_m.start()] + " " + line[date_m.end():]).strip(' ,-–—|')
                 
                 parts = [p.strip() for p in re.split(r'\||@|\sat\s|,\s*', line_no_date) if p.strip()]
-                title = parts[0] if parts else 'Linux Administrator'
-                company = parts[1] if len(parts) > 1 else 'Acme Cloud Systems'
-                loc = parts[2] if len(parts) > 2 else 'Mumbai, India'
+                title = parts[0] if parts else 'Engineer'
+                company = parts[1] if len(parts) > 1 else ''
+                loc = parts[2] if len(parts) > 2 else 'India'
                 
                 current_exp = {
                     'title': title,
@@ -489,10 +489,10 @@ class ResumeParserService:
             header = raw_lines[0]
             bullets = [re.sub(bullet_prefix_regex, '', l) for l in raw_lines[1:] if len(l) > 5]
             experiences.append({
-                'title': 'Linux Administrator',
-                'company': 'Acme Cloud Systems',
-                'location': 'Mumbai, India',
-                'start_date': 'Oct 2025',
+                'title': header[:80] if len(header) < 80 else 'Engineer',
+                'company': '',
+                'location': 'India',
+                'start_date': '',
                 'end_date': 'Present',
                 'is_current': 'true',
                 'description': ' '.join(bullets[:2]) if bullets else 'Linux Administration and Cloud Infrastructure',

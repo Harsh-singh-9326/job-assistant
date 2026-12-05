@@ -13,6 +13,7 @@ from app.models.linkedin_post import LinkedInPost
 from app.api.v1.auth import get_current_user
 from app.services.linkedin_lead_service import linkedin_lead_service
 from app.services.document_generator import document_generator
+from app.services.candidate_identity import load_candidate_identity, build_resume_doc_data
 from app.config import settings
 
 router = APIRouter(prefix="/linkedin-posts", tags=["LinkedIn Recruitment Posts & Email Apply"])
@@ -103,24 +104,21 @@ async def download_post_resume(
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
 
+    identity = await load_candidate_identity(db, user=current_user)
     clean_comp = re.sub(r'[^a-zA-Z0-9]+', '_', post.company_name).strip('_')
     clean_role = re.sub(r'[^a-zA-Z0-9]+', '_', post.extracted_job_title).strip('_')
-    proper_filename = f"Candidate_{clean_comp}_{clean_role}_Resume.pdf"
+    proper_filename = f"{identity['file_prefix']}_{clean_comp}_{clean_role}_Resume.pdf"
 
     pdf_path = post.tailored_resume_path
-    if not pdf_path or not os.path.exists(pdf_path):
-        # Generate on-demand
+    if not pdf_path or not os.path.exists(pdf_path) or "Candidate_" in os.path.basename(pdf_path):
+        # Generate on-demand strictly using verified candidate identity
         pdf_path = os.path.join(settings.GENERATED_RESUMES_DIR, proper_filename)
         os.makedirs(settings.GENERATED_RESUMES_DIR, exist_ok=True)
-        resume_data = {
-            "full_name": "ALEX SHARMA",
-            "email": "alex.sharma@example.com",
-            "phone": "+91 9876543210",
-            "location": "Mumbai, India",
-            "company": post.company_name,
-            "role": post.extracted_job_title,
-            "targeted_summary": f"Linux Administrator with production experience managing 800+ VMs and 40+ backup servers. Specialized in KVM virtualization, Docker, Kubernetes, CI/CD automation, and AWS infrastructure tailored for {post.company_name}."
-        }
+        resume_data = build_resume_doc_data(
+            identity=identity,
+            company=post.company_name,
+            role=post.extracted_job_title,
+        )
         document_generator.generate_pdf(resume_data, pdf_path)
         post.tailored_resume_path = pdf_path
         await db.commit()

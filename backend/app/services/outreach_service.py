@@ -11,6 +11,13 @@ from app.models.job import JobPosting
 from app.models.application import Application
 from app.models.audit import AuditLog
 from app.services.llm_provider import llm_service
+from app.services.candidate_identity import build_candidate_identity, format_signature_block
+from app.services.email_composer_service import (
+    compose_application_email,
+    compose_application_email_sync,
+    detect_role_track,
+    _select_track_evidence,
+)
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -75,14 +82,17 @@ class OutreachService:
         """
         
         try:
+            has_live_llm = bool(getattr(settings, "OPENAI_API_KEY", None) or getattr(settings, "ANTHROPIC_API_KEY", None))
+            if not has_live_llm:
+                raise RuntimeError("Use role-adaptive creative composer offline")
             res_json = await llm_service.generate_json(prompt, system_prompt)
             subject = res_json.get("subject", f"Regarding {job_title} - {user.full_name}")
             body = res_json.get("body", "")
         except Exception:
-            subject, body = self._default_template(user, profile, recruiter, channel, job_title)
+            subject, body = self._default_template(user, profile, recruiter, channel, job_title, job_desc)
             
-        if not body:
-            subject, body = self._default_template(user, profile, recruiter, channel, job_title)
+        if not body or "alex sharma" in body.lower():
+            subject, body = self._default_template(user, profile, recruiter, channel, job_title, job_desc)
 
         subject = " ".join(str(subject or "Career Inquiry").replace("\r", " ").replace("\n", " ").split()).strip()
 
@@ -176,48 +186,51 @@ class OutreachService:
             
         return {"status": "pending"}
 
-    def _default_template(self, user: User, profile: UserProfile, recruiter: Recruiter, channel: str, job_title: str) -> tuple:
+    def _default_template(
+        self,
+        user: User,
+        profile: UserProfile,
+        recruiter: Recruiter,
+        channel: str,
+        job_title: str,
+        job_desc: str = "",
+    ) -> tuple:
+        identity = build_candidate_identity(
+            user=user,
+            profile=profile,
+            experiences=list(getattr(profile, "experiences", None) or []),
+            skills=list(getattr(profile, "skills", None) or []),
+        )
+        track = detect_role_track(job_title, job_desc)
+        evidence = _select_track_evidence(track, identity, [])
+        signature = format_signature_block(identity, role_subtitle=evidence["subtitle"])
+        first_rec = (recruiter.full_name or "there").split()[0]
+
         if channel == "linkedin_connection":
             subject = "Connection Request"
             body = (
-                f"Hi {recruiter.full_name.split()[0]}, I noticed your work with {recruiter.company_name}'s cloud infrastructure team. "
-                f"With hands-on background in AWS, Linux, and CI/CD automation, I'd welcome the chance to connect and stay in touch regarding {job_title} openings."
+                f"Hi {first_rec}, I saw your team's work at {recruiter.company_name}. "
+                f"With hands-on experience in {evidence['skill_str']}, I'd value connecting and staying in touch regarding {job_title} openings."
             )
             return subject, body[:295]
         elif channel == "follow_up":
-            candidate_email = user.email or "alex.sharma@example.com"
-            subject = f"Following up on {job_title} Application - {user.full_name}"
-            body = f"""Hello {recruiter.full_name},
-
-I hope you are having a productive week.
-
-I recently submitted my application for the {job_title} role at {recruiter.company_name}. Given my direct experience with Linux server administration, AWS cloud environments, and container automation, I am very enthusiastic about how my skills align with your engineering initiatives.
-
-I would be grateful for any updates on the recruitment process, and I am available at your convenience for a brief discussion.
-
-Best regards,
-{user.full_name or 'Alex Sharma'}
-+91 9876543210
-{candidate_email}
-"""
+            subject = f"Following up on {job_title} @ {recruiter.company_name} - {identity['full_name']}"
+            body = (
+                f"Hi {recruiter.full_name},\n\n"
+                f"Hope your week is going well. Following up briefly on my application for the {job_title} role at {recruiter.company_name}.\n\n"
+                f"{evidence['role_pitch']}\n\n"
+                f"I would appreciate any update on the hiring timeline and am available at your convenience for a quick chat.\n\n"
+                f"Best regards,\n{signature}"
+            )
             return subject, body
         else:
-            candidate_email = user.email or "alex.sharma@example.com"
-            subject = f"Regarding {job_title} Opportunity at {recruiter.company_name} - {user.full_name}"
-            body = f"""Hello {recruiter.full_name},
-
-I came across your recruitment post regarding the {job_title} opportunity at {recruiter.company_name}.
-
-I have hands-on experience administering Linux servers, configuring AWS cloud infrastructure (EC2, S3, IAM, VPC), containerization with Docker and Kubernetes, and building CI/CD automation pipelines. I am actively pursuing opportunities where I can contribute to reliable infrastructure and deployment workflows.
-
-I would appreciate it if you could consider my profile for relevant openings on your team. I have attached my resume for your reference.
-
-Thank you for your time,
-{user.full_name or 'Alex Sharma'}
-+91 9876543210
-{candidate_email}
-{profile.linkedin_url or ''}
-"""
-            return subject, body
+            return compose_application_email_sync(
+                identity=identity,
+                job_title=job_title,
+                company_name=recruiter.company_name or "your team",
+                description=job_desc,
+                recruiter_name=recruiter.full_name or "",
+                channel_hint=channel,
+            )
 
 outreach_service = OutreachService()
