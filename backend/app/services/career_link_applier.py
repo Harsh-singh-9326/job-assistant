@@ -1816,20 +1816,22 @@ class CareerLinkApplierService:
 
                     // Universal React/ATS ancestor walker (covers Rippling, Ashby, Workday, Lever, etc.)
                     let cur = el.parentElement;
-                    for (let d = 1; d <= 9 && cur; d++) {
+                    const isComboOrSelect = el.getAttribute('role') === 'combobox' || isGenericLbl(el.placeholder) || tag === 'select';
+                    for (let d = 1; d <= 12 && cur; d++) {
                         if (cur.tagName && ['form', 'body', 'html'].includes(cur.tagName.toLowerCase())) break;
                         const innerControls = Array.from(cur.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]'))
                             .filter(c => !isIgnorable(c));
                         // Stop if container already holds multiple unrelated fields, except Phone + Country Code pair
                         if (!isBool && innerControls.length > 1) {
                             const hasPhoneSibling = innerControls.some(c =>
-                                c !== el && ((c.type === 'tel') || /phone|mobile/i.test((c.placeholder || '') + ' ' + (c.getAttribute('aria-label') || '') + ' ' + (c.name || '')))
+                                c !== el && ((c.type === 'tel') || /phone|mobile|tel/i.test((c.placeholder || '') + ' ' + (c.getAttribute('aria-label') || '') + ' ' + (c.name || '')))
                             );
-                            if (hasPhoneSibling && (el.getAttribute('role') === 'combobox' || isGenericLbl(el.placeholder))) {
+                            if (hasPhoneSibling && isComboOrSelect) {
                                 return 'Phone Country Code';
                             }
                             if (d > 4) break;
                         }
+                        if (d > 9) { cur = cur.parentElement; continue; }
                         if (isBool && d > 4) break;
 
                         const sibTexts = [];
@@ -2929,13 +2931,84 @@ class CareerLinkApplierService:
                 )
 
             if submitted_click:
-                await page.wait_for_timeout(3500)
+                CONFIRM_PHRASES = [
+                    "thank you for applying", "thank you for your application",
+                    "application has been received", "application has been submitted",
+                    "your application has been submitted", "application received",
+                    "successfully submitted", "we have received your application",
+                    "we received your application", "thanks for applying",
+                    "application submitted", "thank you",
+                ]
+
+                async def _wait_for_submit_settlement() -> Tuple[str, str, List[str]]:
+                    body_low = ""
+                    errs: List[str] = []
+                    for _poll in range(15):
+                        await page.wait_for_timeout(1000)
+                        try:
+                            state = await page.evaluate(
+                                """() => {
+                                    const bodyText = (document.body ? document.body.innerText : '').toLowerCase();
+                                    const busyBtn = Array.from(document.querySelectorAll('button[type="submit"], button'))
+                                        .some(b => {
+                                            const txt = (b.innerText || '').toLowerCase().trim();
+                                            const isSub = b.type === 'submit' || txt === 'apply' || txt.includes('submit application');
+                                            if (!isSub) return false;
+                                            return b.disabled || b.getAttribute('aria-busy') === 'true' || Boolean(b.querySelector('svg, [class*="spinner" i], [role="progressbar"]'));
+                                        });
+                                    const errs = Array.from(document.querySelectorAll('[role="alert"], [aria-invalid="true"], .wpforms-error, [class*="error-message" i], [data-testid*="error" i]'))
+                                        .filter(el => el.getBoundingClientRect().height > 0 && (el.innerText || '').trim())
+                                        .map(el => el.innerText.trim())
+                                        .slice(0, 6);
+                                    return { bodyText, busyBtn, errs, href: window.location.href };
+                                }"""
+                            )
+                            body_low = state.get("bodyText", "")
+                            errs = state.get("errs") or []
+                            href_low = str(state.get("href") or "").lower()
+                            if any(k in body_low for k in CONFIRM_PHRASES):
+                                return "confirmed", body_low, errs
+                            if any(k in href_low for k in ["/thank", "/confirm", "/submitted", "/success"]) and not state.get("busyBtn"):
+                                return "confirmed", body_low, errs
+                            if errs and not state.get("busyBtn"):
+                                return "errors", body_low, errs
+                            if _poll >= 3 and not state.get("busyBtn") and not errs:
+                                # Settled without spinner
+                                return "settled", body_low, errs
+                        except Exception:
+                            pass
+                    return "timeout", body_low, errs
+
+                settle_state, page_text, err_list = await _wait_for_submit_settlement()
+
+                # One smart self-healing repair pass if validation failed and NO CAPTCHA gate is present
+                if settle_state == "errors":
+                    pre_retry_cap = await self._detect_blocking_challenge(page)
+                    if not pre_retry_cap:
+                        repaired = await page.evaluate(
+                            """() => {
+                                let fixes = 0;
+                                // Auto-pick first valid option on any aria-invalid select/combobox or unchecked required consent checkbox
+                                document.querySelectorAll('[aria-invalid="true"]').forEach(el => {
+                                    if (el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio') && !el.checked) {
+                                        (el.closest('label') || el).click();
+                                        fixes++;
+                                    }
+                                });
+                                return fixes;
+                            }"""
+                        )
+                        if repaired:
+                            logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "VALIDATION_AUTO_REPAIR", "details": f"Auto-repaired {repaired} portal validation control(s) and retried Submit.", "status": "info"})
+                            retry_click = await self._click_matching_button(
+                                scope,
+                                ["submit application", "submit", "send application", "complete application", "apply now", "apply"],
+                            )
+                            if retry_click:
+                                settle_state, page_text, err_list = await _wait_for_submit_settlement()
+
                 final_shot = await self._take_screenshot(page, active_user.id, "submitted")
-                page_text = (await page.inner_text("body")).lower()
-                if any(k in page_text for k in [
-                    "thank you", "application has been received", "application received",
-                    "successfully submitted", "we have received your application", "thanks for applying"
-                ]):
+                if settle_state == "confirmed" or any(k in page_text for k in CONFIRM_PHRASES):
                     s_status = "Applied"
                     a_status = "approved"
                     msg_out = f"Live application submitted and confirmed by {active_job.company_name} ({curr_domain})!"
@@ -2946,12 +3019,6 @@ class CareerLinkApplierService:
                         msg_out = f"Form filled ({filled_count_val} fields), paused at verification check: {post_submit_challenge}"
                         logs.append({"timestamp": datetime.now(timezone.utc).isoformat(), "action": "VERIFICATION_REQUIRED", "details": msg_out, "status": "warning"})
                     else:
-                        err_list = await page.evaluate(
-                            """() => Array.from(document.querySelectorAll('[role="alert"], [aria-invalid="true"], .wpforms-error, [class*="error-message" i]'))
-                                .filter(el => el.getBoundingClientRect().height > 0 && (el.innerText || '').trim())
-                                .map(el => el.innerText.trim())
-                                .slice(0, 4)"""
-                        )
                         if err_list:
                             err_preview = "; ".join(dict.fromkeys(e[:80] for e in err_list))
                             msg_out = (
@@ -3014,14 +3081,16 @@ class CareerLinkApplierService:
                             const cl = el.closest('label');
                             if (cl && !GENERIC.has(norm(cl.innerText))) return cleanQ(cl.innerText);
                             let cur = el.parentElement;
-                            for (let d = 1; d <= 9 && cur; d++) {
+                            const isComboOrSel = el.getAttribute('role') === 'combobox' || GENERIC.has(norm(el.placeholder)) || tag === 'select';
+                            for (let d = 1; d <= 12 && cur; d++) {
                                 if (cur.tagName && ['form', 'body', 'html'].includes(cur.tagName.toLowerCase())) break;
                                 const innerC = Array.from(cur.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]'));
                                 if (!isBool && innerC.length > 1) {
-                                    const hasPhone = innerC.some(c => c !== el && (c.type === 'tel' || /phone/i.test((c.placeholder || '') + ' ' + (c.getAttribute('aria-label') || ''))));
-                                    if (hasPhone && el.getAttribute('role') === 'combobox') return 'Phone Country Code';
+                                    const hasPhone = innerC.some(c => c !== el && (c.type === 'tel' || /phone|mobile|tel/i.test((c.placeholder || '') + ' ' + (c.getAttribute('aria-label') || '') + ' ' + (c.name || ''))));
+                                    if (hasPhone && isComboOrSel) return 'Phone Country Code';
                                     if (d > 4) break;
                                 }
+                                if (d > 9) { cur = cur.parentElement; continue; }
                                 if (isBool && d > 4) break;
                                 for (const ch of Array.from(cur.children)) {
                                     if (ch === el || ch.contains(el)) continue;
@@ -3106,8 +3175,8 @@ class CareerLinkApplierService:
                         const t = norm(o.innerText);
                         let sc = 0;
                         if (t === wantLower) sc = 100;
+                        else if (wantLower === 'india' && (t.includes('+91') || /\\bindia\\b/.test(t))) sc = t.includes('+91') ? 96 : 88;
                         else if (t.includes(wantLower) || wantLower.includes(t)) sc = 70;
-                        else if (wantLower === 'india' && (t.includes('india') || t.includes('+91'))) sc = 85;
                         else if ((wantLower === 'yes' || wantLower === 'i consent') && /^(yes|agree|accept|i agree|i consent)/i.test(t)) sc = 80;
                         else if (wantLower === 'immediate' && /immediate|0\\s*-|within\\s*15|now/i.test(t)) sc = 75;
                         else if (/^\\d+$/.test(wantLower)) {
@@ -3291,7 +3360,60 @@ class CareerLinkApplierService:
                             })
                     else:
                         if str(val).strip():
+                            lbl_low = (lbl or "").lower()
+                            is_typeahead = any(k in lbl_low for k in ("location", "city", "address", "reside", "school", "university", "college"))
+                            if is_typeahead:
+                                try:
+                                    await loc.click(force=True, timeout=2000)
+                                except Exception:
+                                    pass
                             await loc.fill(str(val), timeout=3000)
+                            # Commit autocomplete/typeahead option (e.g. Location/City pickers on Rippling/Ashby/Places)
+                            if is_typeahead:
+                                picked_opt = ""
+                                for _tick in range(6):
+                                    await page.wait_for_timeout(300)
+                                    picked_opt = await page.evaluate(
+                                        """(wantLower) => {
+                                            const opts = Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li, .pac-item, [class*="option" i][role]'))
+                                                .filter(o => {
+                                                    const r = o.getBoundingClientRect();
+                                                    return r.width > 5 && r.height > 5 && (o.innerText || '').trim().length > 0;
+                                                });
+                                            if (!opts.length) return '';
+                                            const norm = s => String(s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                                            const wantTokens = norm(wantLower).split(/[\\s,]+/).filter(tok => tok.length >= 2);
+                                            const primaryCity = wantTokens[0] || '';
+                                            let best = null;
+                                            let bestScore = -1;
+                                            for (const o of opts) {
+                                                const t = norm(o.innerText);
+                                                let sc = 0;
+                                                if (t === wantLower) sc = 100;
+                                                else if (t.startsWith(wantLower)) sc = 94 + (t.includes('india') ? 4 : 0);
+                                                else if (t.includes(wantLower)) sc = 85 + (t.includes('india') ? 4 : 0);
+                                                else if (primaryCity && t.startsWith(primaryCity)) {
+                                                    const tokHits = wantTokens.filter(tok => t.includes(tok)).length;
+                                                    sc = 75 + tokHits * 6;
+                                                } else if (wantTokens.length && wantTokens.every(tok => t.includes(tok))) {
+                                                    sc = 72;
+                                                }
+                                                if (sc > bestScore) { bestScore = sc; best = o; }
+                                            }
+                                            if (best && bestScore > 0) {
+                                                const txt = best.innerText.trim();
+                                                best.scrollIntoView({ block: 'nearest' });
+                                                best.click();
+                                                return txt;
+                                            }
+                                            return '';
+                                        }""",
+                                        str(val).strip().lower(),
+                                    )
+                                    if picked_opt:
+                                        display_val = picked_opt
+                                        await page.wait_for_timeout(200)
+                                        break
                             filled_count += 1
                             field_results.append({
                                 "label": lbl, "control_type": ctrl_type, "source": f.get("source", "profile"),

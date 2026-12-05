@@ -864,23 +864,34 @@ class TelegramBotService:
         chat_id: int,
         career_url: str,
         otp_code: Optional[str] = None,
+        auto_submit: bool = True,
     ):
         """
         Dedicated Career Link Website Application flow for Telegram.
         Opens the link in Playwright, clicks Apply button if on a JD page, inspects all form boxes,
-        handles login/signup (unified Default Password) + OTP, and prepares Dry Run / Live Submit.
+        handles login/signup (unified Default Password) + OTP, and by default automatically fills
+        all controls, uploads resume/cover letter, and submits live (with no extra tap required)
+        unless paused on a human-only gate (OTP or visual CAPTCHA) or `/dry <url>` is requested.
         NEVER triggers email outreach pitches or Gmail/SMTP recruiter mail workflows.
         """
         from app.services.career_link_applier import career_link_applier, SCREENSHOT_DIR
 
-        logger.info(f"Starting career link inspection chat={chat_id} url={career_url[:120]}")
+        logger.info(f"Starting career link workflow chat={chat_id} auto_submit={auto_submit} url={career_url[:120]}")
         await asyncio.to_thread(
             self.send_message,
             chat_id,
-            f"🌐 <b>Career Link Mode Activated</b>\n"
-            f"Opening website in headless browser, clicking Apply button if needed, "
-            f"checking ATS score (85% rule), and inspecting all form fields...\n"
-            f"<code>{self._esc(career_url)}</code>",
+            (
+                f"🚀 <b>Career Link Auto-Apply Mode</b>\n"
+                f"Opening portal, applying ATS 85% rule, auto-filling every form field &amp; cover letter, "
+                f"and submitting directly (no manual confirmation tap needed unless a CAPTCHA/OTP blocks)...\n"
+                f"<code>{self._esc(career_url)}</code>\n"
+                f"<i>(Prefix <code>/dry</code> before a link anytime if you only want a preview first.)</i>"
+                if auto_submit
+                else f"🧪 <b>Career Link Preview Mode (/dry)</b>\n"
+                f"Opening website in headless browser, clicking Apply button if needed, "
+                f"checking ATS score (85% rule), and preparing draft preview...\n"
+                f"<code>{self._esc(career_url)}</code>"
+            ),
         )
 
         try:
@@ -923,6 +934,7 @@ class TelegramBotService:
                         "challenge_type": "otp",
                         "session_id": res.get("challenge_session_id"),
                         "action": "inspect",
+                        "auto_submit": auto_submit,
                         "url": res.get("url") or career_url,
                     }
                     if shot_path and os.path.exists(shot_path):
@@ -949,7 +961,44 @@ class TelegramBotService:
                     )
                     return
 
-                await asyncio.to_thread(self._present_career_ready_draft, user, chat_id, career_url, res)
+                if not auto_submit:
+                    await asyncio.to_thread(self._present_career_ready_draft, user, chat_id, career_url, res)
+                    return
+
+                # Direct 1-step autonomous execution: fill all inspected controls & submit live right away
+                draft_id = uuid.uuid4().hex[:12]
+                fields = res.get("fields") or []
+                rec_type = res.get("recommended_resume_type", "auto")
+                target_url = res.get("url") or career_url
+                self._career_drafts[draft_id] = {
+                    "user_id": user.id,
+                    "url": target_url,
+                    "fields": fields,
+                    "cover_letter": res.get("cover_letter", ""),
+                    "resume_type": rec_type,
+                    "job_id": res.get("job_id"),
+                    "job_title": res.get("job_title", ""),
+                    "company_name": res.get("company_name", ""),
+                }
+                submit_res = await asyncio.wait_for(
+                    career_link_applier.submit_career_link(
+                        db=db,
+                        user=user,
+                        profile=profile,
+                        url=target_url,
+                        fields=fields,
+                        cover_letter=res.get("cover_letter", ""),
+                        resume_type=rec_type,
+                        job_id=res.get("job_id"),
+                        job_title=res.get("job_title", ""),
+                        company_name=res.get("company_name", ""),
+                        auto_create_account=True,
+                        otp_code=otp_code,
+                        dry_run=False,
+                    ),
+                    timeout=150.0,
+                )
+                await asyncio.to_thread(self._present_career_submit_outcome, chat_id, draft_id, target_url, submit_res, False)
         except asyncio.TimeoutError:
             logger.error(f"Career link inspection timed out after 110s chat={chat_id} url={career_url}")
             await asyncio.to_thread(
@@ -1042,7 +1091,13 @@ class TelegramBotService:
         urls = re.findall(r'https?://[^\s<>"\')]+', raw_text)
         explicit_email_mode = raw_text.strip().lower().startswith("/email")
         if urls and not explicit_email_mode:
-            await self.process_career_link_message(user=user, chat_id=chat_id, career_url=urls[0])
+            dry_preview = raw_text.strip().lower().startswith(("/dry", "/review", "/preview"))
+            await self.process_career_link_message(
+                user=user,
+                chat_id=chat_id,
+                career_url=urls[0],
+                auto_submit=not dry_preview,
+            )
             return
 
         self.send_message(
@@ -1583,7 +1638,21 @@ class TelegramBotService:
                                                     if hitl_res.get("status") == "error":
                                                         self.send_message(chat_id, f"❌ {hitl_res.get('message')}")
                                                     elif pending.get("action") == "inspect" and hitl_res.get("status") == "ready":
-                                                        self._present_career_ready_draft(user, chat_id, pending["url"], hitl_res)
+                                                        if pending.get("auto_submit", True):
+                                                            draft_id = uuid.uuid4().hex[:12]
+                                                            self._career_drafts[draft_id] = {
+                                                                "user_id": user.id,
+                                                                "url": hitl_res.get("url") or pending["url"],
+                                                                "fields": hitl_res.get("fields") or [],
+                                                                "cover_letter": hitl_res.get("cover_letter", ""),
+                                                                "resume_type": hitl_res.get("recommended_resume_type", "auto"),
+                                                                "job_id": hitl_res.get("job_id"),
+                                                                "job_title": hitl_res.get("job_title", ""),
+                                                                "company_name": hitl_res.get("company_name", ""),
+                                                            }
+                                                            await self.execute_career_draft(user=user, chat_id=chat_id, draft_id=draft_id, dry_run=False)
+                                                        else:
+                                                            self._present_career_ready_draft(user, chat_id, pending["url"], hitl_res)
                                                     elif hitl_res.get("status") == "otp_required" and pending.get("action") == "inspect":
                                                         self._pending_otp_sessions[chat_id] = pending
                                                         self.send_message(chat_id, f"⚠️ {hitl_res.get('message')}")
@@ -1618,6 +1687,7 @@ class TelegramBotService:
                                                     chat_id=chat_id,
                                                     career_url=pending["url"],
                                                     otp_code=code_val,
+                                                    auto_submit=bool(pending.get("auto_submit", True)),
                                                 )
                                             continue
 
@@ -1652,7 +1722,8 @@ class TelegramBotService:
                                         f"👋 <b>Hello {user.full_name}!</b>\n\n"
                                         f"Signed in as: <code>{user.email}</code>\n\n"
                                         f"📌 <b>How to apply on any career site:</b>\n"
-                                        f"• Paste any <b>Career / Job Link</b> (<code>https://...</code>) → I open the page, click Apply, fill all textboxes &amp; cover letter, check 85% ATS rule, send you a preview screenshot + <code>.docx</code> Audit Report, and submit on your tap.\n"
+                                        f"• Paste any <b>Career / Job Link</b> (<code>https://...</code>) → I open the page, click Apply, apply the 85% ATS rule, fill all fields &amp; cover letter, and submit automatically (sending your confirmation screenshot + <code>.docx</code> Audit Report), pausing only for Email OTP or CAPTCHA.\n"
+                                        f"• Send <code>/dry https://...</code> if you want to preview before submitting.\n"
                                         f"• Or paste a recruiter email post (<code>hr@company.com</code>) for direct email outreach.\n\n"
                                         f"👉 Paste a career link now, or tap below / type <code>/signout</code> to switch accounts:",
                                         reply_markup={
