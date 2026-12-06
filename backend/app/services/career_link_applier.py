@@ -20,7 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
-from playwright.async_api import async_playwright, Page, Frame, Locator, BrowserContext
+try:
+    from playwright.async_api import async_playwright, Page, Frame, Locator, BrowserContext
+except ImportError:
+    async_playwright = None  # type: ignore[assignment]
+    Page = Frame = Locator = BrowserContext = Any  # type: ignore[misc,assignment]
 
 from app.config import settings
 from app.core.database import AsyncSessionLocal
