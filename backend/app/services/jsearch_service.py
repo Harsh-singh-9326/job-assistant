@@ -100,7 +100,8 @@ class JSearchService:
                             "salary_min": raw.get("job_min_salary"),
                             "salary_max": raw.get("job_max_salary"),
                             "salary_currency": raw.get("job_salary_currency") or "INR",
-                            "posted_at": raw.get("job_posted_at_datetime_utc"),
+                            "posted_at": raw.get("job_posted_at_datetime_utc") or raw.get("job_posted_at_timestamp"),
+                            "posted_at_label": raw.get("job_posted_at"),
                         }
                         results.append(job_normalizer.normalize_job_dict(mapped, source=source))
                 except Exception as e:
@@ -177,13 +178,28 @@ class JSearchService:
         queries: List[str],
         location: str = "India",
         limit_per_query: int = 10,
+        date_posted: str = "3days",
     ) -> List[Dict[str, Any]]:
         items: List[Dict[str, Any]] = []
         if self.is_jsearch_configured():
-            items.extend(await self.search_jsearch(queries, location=location, limit_per_query=limit_per_query))
+            items.extend(
+                await self.search_jsearch(
+                    queries,
+                    location=location,
+                    date_posted=date_posted,
+                    limit_per_query=limit_per_query,
+                )
+            )
         if self.is_serpapi_configured():
             items.extend(await self.search_serpapi(queries, location=location, limit_per_query=limit_per_query))
-        return items
+        seen: set[str] = set()
+        deduped: List[Dict[str, Any]] = []
+        for it in items:
+            fp = it.get("fingerprint") or f"{it.get('company_name')}|{it.get('title')}"
+            if fp not in seen:
+                seen.add(fp)
+                deduped.append(it)
+        return deduped
 
 
 jsearch_service = JSearchService()

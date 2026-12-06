@@ -118,6 +118,28 @@ class JobNormalizer:
             else:
                 safe_raw[k] = str(v)
 
+        # Preserve real upstream posted timestamp when available
+        raw_posted = (
+            raw.get("posted_at")
+            or raw.get("posted_date")
+            or raw.get("job_posted_at_datetime_utc")
+            or raw.get("job_posted_at_timestamp")
+        )
+        parsed_posted_at: Optional[datetime] = None
+        if isinstance(raw_posted, datetime):
+            parsed_posted_at = raw_posted if raw_posted.tzinfo else raw_posted.replace(tzinfo=timezone.utc)
+        elif isinstance(raw_posted, (int, float)) and raw_posted > 0:
+            try:
+                parsed_posted_at = datetime.fromtimestamp(float(raw_posted), tz=timezone.utc)
+            except Exception:
+                parsed_posted_at = None
+        elif isinstance(raw_posted, str) and raw_posted.strip():
+            try:
+                dt = datetime.fromisoformat(raw_posted.strip().replace("Z", "+00:00"))
+                parsed_posted_at = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            except Exception:
+                parsed_posted_at = None
+
         return {
             "source": source.lower(),
             "external_job_id": str(raw.get("id") or raw.get("job_id") or fingerprint[:16]),
@@ -135,7 +157,9 @@ class JobNormalizer:
             "salary_max": raw.get("salary_max"),
             "salary_currency": raw.get("salary_currency", "USD"),
             "application_url": url.strip(),
-            "posted_date": datetime.now(timezone.utc),
+            "posted_at": parsed_posted_at,
+            "posted_at_label": raw.get("posted_at_label") or raw.get("job_posted_at"),
+            "posted_date": parsed_posted_at or datetime.now(timezone.utc),
             "recruiter_name": recruiter_info.get("recruiter_name"),
             "recruiter_email": recruiter_info.get("recruiter_email"),
             "recruiter_linkedin": recruiter_info.get("recruiter_linkedin"),

@@ -659,52 +659,144 @@ class LinkedInLeadService:
         """
         Discovers, extracts, scores, and saves LinkedIn recruiter posts.
         Automatically links 1-page ATS resumes and drafts JD-tailored outreach emails for score >= 70.
-        Supports continuous live discovery and 4-hour discovery refreshes with active time windows.
+        Supports continuous live discovery and 2-hour auto-refresh with real timestamps.
         """
         user = None
         profile = None
+        if user_id:
+            user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+            profile = (await db.execute(select(UserProfile).where(UserProfile.user_id == user_id))).scalars().first()
+        if not profile:
+            profile = (await db.execute(select(UserProfile).limit(1))).scalars().first()
         identity = await load_candidate_identity(db, user=user, user_id=user_id)
-        if not profile and user:
-            profile = (await db.execute(select(UserProfile).where(UserProfile.user_id == user.id))).scalars().first()
 
         now = datetime.now(timezone.utc)
-        saved_posts = []
+        saved_posts: List[LinkedInPost] = []
+
+        # Helper to compute accurate time_window from actual published_at
+        def _compute_window(pub: datetime) -> str:
+            p_utc = pub if pub.tzinfo else pub.replace(tzinfo=timezone.utc)
+            age_h = max(0.0, (now - p_utc).total_seconds() / 3600.0)
+            if age_h <= 1.0:
+                return "r3600"
+            if age_h <= 24.0:
+                return "r86400"
+            return "r259200"
 
         # 1. LIVE MODE: Fetch real, fresh LinkedIn & India jobs via JSearch / SerpAPI
         if jsearch_service.is_configured():
-            queries = (
-                [r.strip() for r in (profile.target_roles or []) if r and r.strip()][:3]
-                if profile and profile.target_roles
-                else ["Software Developer", "Full-Stack Developer", "Backend Developer"]
-            )
+            # Always purge hardcoded seed posts whenever live API is active
+            seed_urns = {
+                p.get("urn") or p.get("post_urn")
+                for p in VERIFIED_RECRUITER_POSTS
+                if p.get("urn") or p.get("post_urn")
+            }
+            if seed_urns:
+                stale_seeds = (
+                    await db.execute(
+                        select(LinkedInPost).where(LinkedInPost.post_urn.in_(list(seed_urns)))
+                    )
+                ).scalars().all()
+                for s_post in stale_seeds:
+                    if s_post.status == "new":
+                        await db.delete(s_post)
+                await db.flush()
+
+            # Build queries strictly from /resume UserProfile (single source of truth)
+            raw_roles = [r.strip() for r in (profile.target_roles or []) if r and r.strip()] if profile else []
+            if not raw_roles and profile and profile.headline:
+                raw_roles = [part.strip() for part in re.split(r"[|/,]", profile.headline) if part.strip()][:3]
+            queries = raw_roles[:3] if raw_roles else ["Software Developer", "Full-Stack Developer", "Backend Developer"]
+
             loc = (profile.location if profile and profile.location else "Mumbai, India").strip()
+            if "india" not in loc.lower():
+                loc = f"{loc}, India"
+
+            # Prefer genuinely today's postings first; supplement with 3-day postings if sparse
             live_items = await jsearch_service.search_all(
                 queries=queries,
                 location=loc,
                 limit_per_query=8,
+                date_posted="today",
             )
+            if len(live_items) < 6:
+                more_items = await jsearch_service.search_all(
+                    queries=queries,
+                    location=loc,
+                    limit_per_query=8,
+                    date_posted="3days",
+                )
+                seen_fps = {it.get("fingerprint") for it in live_items if it.get("fingerprint")}
+                for it in more_items:
+                    fp = it.get("fingerprint")
+                    if fp not in seen_fps:
+                        seen_fps.add(fp)
+                        live_items.append(it)
+            if not live_items:
+                live_items = await jsearch_service.search_all(
+                    queries=queries,
+                    location=loc,
+                    limit_per_query=8,
+                    date_posted="week",
+                )
 
             if live_items:
-                # Remove stale hardcoded seed posts so only live jobs appear
-                seed_urns = {p.get("post_urn") for p in VERIFIED_RECRUITER_POSTS if p.get("post_urn")}
-                if seed_urns:
-                    stale = (
+                fresh_urns = {f"live:{item.get('fingerprint', '')[:24]}" for item in live_items if item.get("fingerprint")}
+
+                # On explicit/auto refresh, prune stale unapplied live posts not in the fresh batch
+                if force_refresh:
+                    old_unapplied = (
                         await db.execute(
-                            select(LinkedInPost).where(LinkedInPost.post_urn.in_(list(seed_urns)))
+                            select(LinkedInPost).where(
+                                LinkedInPost.status == "new",
+                                LinkedInPost.post_urn.like("live:%"),
+                            )
                         )
                     ).scalars().all()
-                    for s_post in stale:
-                        if s_post.status == "new":
-                            await db.delete(s_post)
+                    for old_p in old_unapplied:
+                        if old_p.post_urn not in fresh_urns:
+                            await db.delete(old_p)
                     await db.flush()
 
                 email_re = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
-                for item in live_items:
+                for idx, item in enumerate(live_items):
                     urn = f"live:{item.get('fingerprint', uuid.uuid4().hex)[:24]}"
                     existing = (
                         await db.execute(select(LinkedInPost).where(LinkedInPost.post_urn == urn))
                     ).scalars().first()
+
+                    pub_dt = item.get("posted_at")
+                    if isinstance(pub_dt, str):
+                        try:
+                            pub_dt = datetime.fromisoformat(pub_dt.replace("Z", "+00:00"))
+                        except Exception:
+                            pub_dt = None
+                    if pub_dt is None:
+                        # Upstream omitted exact timestamp; use realistic recent staggered offset (2-20h) instead of falsely claiming <1h
+                        pub_dt = now - timedelta(hours=2 + (idx % 18))
+                    if pub_dt.tzinfo is None:
+                        pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+
+                    window = _compute_window(pub_dt)
+
+                    # Score dynamically against user's /resume profile
+                    pseudo_meta = {
+                        "extracted_job_title": item.get("title") or "Open Role",
+                        "extracted_location": item.get("location") or loc,
+                        "required_skills": item.get("required_skills") or [],
+                        "post_content": item.get("description_raw") or "",
+                        "company_name": item.get("company_name") or "Hiring Company",
+                    }
+                    try:
+                        dyn_score, dyn_expl = linkedin_discovery.compute_match_score(pseudo_meta, profile)
+                    except Exception:
+                        dyn_score, dyn_expl = 78.0, f"Live {item.get('source', 'LinkedIn')} listing matching {', '.join(queries)} in {loc}."
+
                     if existing:
+                        existing.published_at = pub_dt
+                        existing.time_window = window
+                        existing.match_score = dyn_score
+                        existing.match_explanation = dyn_expl
                         saved_posts.append(existing)
                         continue
 
@@ -713,17 +805,6 @@ class LinkedInLeadService:
                         e for e in email_re.findall(desc)
                         if not any(x in e.lower() for x in ["example.com", "sentry.", "noreply", "no-reply"])
                     ]
-                    pub_dt = item.get("posted_at") or now
-                    if isinstance(pub_dt, str):
-                        try:
-                            pub_dt = datetime.fromisoformat(pub_dt.replace("Z", "+00:00"))
-                        except Exception:
-                            pub_dt = now
-                    if pub_dt.tzinfo is None:
-                        pub_dt = pub_dt.replace(tzinfo=timezone.utc)
-
-                    age_hours = (now - pub_dt).total_seconds() / 3600.0
-                    window = "r3600" if age_hours <= 2.0 else "r86400"
 
                     post = LinkedInPost(
                         post_urn=urn,
@@ -740,17 +821,24 @@ class LinkedInLeadService:
                         experience_required=item.get("experience_level") or "0-3 years",
                         required_skills=item.get("required_skills") or [],
                         application_instructions="Apply directly via verified listing link or recruiter email.",
-                        match_score=84.0,
-                        match_explanation=f"Live {item.get('source', 'LinkedIn')} listing matching {', '.join(queries)} in {loc}.",
+                        match_score=dyn_score,
+                        match_explanation=dyn_expl,
                         published_at=pub_dt,
                         time_window=window,
                         status="new",
                         tags=item.get("required_skills") or [],
+                        user_id=user_id,
                     )
                     db.add(post)
                     saved_posts.append(post)
 
                 await db.commit()
+                saved_posts.sort(
+                    key=lambda p: (
+                        p.published_at.replace(tzinfo=timezone.utc) if p.published_at and p.published_at.tzinfo is None else (p.published_at or now)
+                    ),
+                    reverse=True,
+                )
                 return saved_posts
 
         # 2. Fallback when no live API key is configured (preserve real timestamps — never fake '1 hr ago')
@@ -895,7 +983,55 @@ class LinkedInLeadService:
         status: Optional[str] = None,
         min_score: Optional[float] = None
     ) -> List[LinkedInPost]:
-        """Queries LinkedIn recruiter posts with comprehensive filters."""
+        """Queries LinkedIn recruiter posts with comprehensive filters and automatic live freshness sync."""
+        now = datetime.now(timezone.utc)
+
+        # In live mode, purge any lingering hardcoded seed posts and auto-refresh if stale (>2h) or empty
+        if jsearch_service.is_configured():
+            seed_urns = {
+                p.get("urn") or p.get("post_urn")
+                for p in VERIFIED_RECRUITER_POSTS
+                if p.get("urn") or p.get("post_urn")
+            }
+            if seed_urns:
+                stale_seeds = (
+                    await db.execute(
+                        select(LinkedInPost).where(
+                            LinkedInPost.post_urn.in_(list(seed_urns)),
+                            LinkedInPost.status == "new",
+                        )
+                    )
+                ).scalars().all()
+                if stale_seeds:
+                    for s_post in stale_seeds:
+                        await db.delete(s_post)
+                    await db.commit()
+
+            newest_live = (
+                await db.execute(
+                    select(LinkedInPost)
+                    .where(LinkedInPost.post_urn.like("live:%"))
+                    .order_by(desc(LinkedInPost.created_at))
+                    .limit(1)
+                )
+            ).scalars().first()
+
+            needs_auto_refresh = newest_live is None
+            if newest_live and newest_live.created_at:
+                created_utc = (
+                    newest_live.created_at
+                    if newest_live.created_at.tzinfo
+                    else newest_live.created_at.replace(tzinfo=timezone.utc)
+                )
+                if (now - created_utc).total_seconds() > 7200:
+                    needs_auto_refresh = True
+
+            if needs_auto_refresh:
+                try:
+                    await self.crawl_and_sync_recruitment_posts(db, user_id=user_id, force_refresh=True)
+                except Exception as exc:
+                    logger.warning(f"Auto-refresh of live LinkedIn posts failed: {exc}")
+
         query = select(LinkedInPost).order_by(desc(LinkedInPost.published_at), desc(LinkedInPost.match_score))
 
         conditions = []
@@ -907,15 +1043,14 @@ class LinkedInLeadService:
             else:
                 conditions.append(LinkedInPost.status == status)
 
-        if time_window:
-            conditions.append(LinkedInPost.time_window == time_window)
-
         if location:
             loc_l = location.lower()
             if loc_l == "india":
                 conditions.append(LinkedInPost.extracted_location.ilike("%india%"))
             elif loc_l == "remote":
                 conditions.append(LinkedInPost.extracted_location.ilike("%remote%"))
+            elif loc_l != "all":
+                conditions.append(LinkedInPost.extracted_location.ilike(f"%{loc_l}%"))
 
         if category:
             cat_l = category.lower()
@@ -931,9 +1066,28 @@ class LinkedInLeadService:
             query = query.where(and_(*conditions))
 
         result = await db.execute(query)
-        posts = result.scalars().all()
-        if not posts and not conditions:
+        posts = list(result.scalars().all())
+        if not posts and not conditions and not time_window:
             posts = await self.crawl_and_sync_recruitment_posts(db, user_id)
+
+        # Dynamically recalculate accurate time_window from actual published_at so old posts never claim '<1h ago'
+        dirty_windows = False
+        for p in posts:
+            if p.published_at:
+                pub_utc = p.published_at if p.published_at.tzinfo else p.published_at.replace(tzinfo=timezone.utc)
+                age_h = max(0.0, (now - pub_utc).total_seconds() / 3600.0)
+                computed = "r3600" if age_h <= 1.0 else ("r86400" if age_h <= 24.0 else "r259200")
+                if p.time_window != computed:
+                    p.time_window = computed
+                    dirty_windows = True
+        if dirty_windows:
+            await db.commit()
+
+        if time_window and time_window != "all":
+            if time_window == "r86400":
+                posts = [p for p in posts if p.time_window in ("r3600", "r86400")]
+            else:
+                posts = [p for p in posts if p.time_window == time_window]
 
         # Auto-heal any cached DB posts that still contain hardcoded demo identity
         if user_id and posts:

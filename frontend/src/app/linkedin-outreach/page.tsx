@@ -30,6 +30,23 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 
+function formatPostedAge(iso?: string | null): { label: string; isUnderOneHour: boolean } {
+  if (!iso) return { label: 'Recently posted', isUnderOneHour: false };
+  const parsed = new Date(iso.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(iso) ? iso : `${iso}Z`);
+  if (Number.isNaN(parsed.getTime())) return { label: 'Recently posted', isUnderOneHour: false };
+  const diffMs = Math.max(0, Date.now() - parsed.getTime());
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 60) {
+    return { label: mins <= 1 ? 'Just now' : `${mins}m ago`, isUnderOneHour: true };
+  }
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) {
+    return { label: `${hrs}h ago`, isUnderOneHour: false };
+  }
+  const days = Math.floor(hrs / 24);
+  return { label: `${days}d ago`, isUnderOneHour: false };
+}
+
 export default function LinkedInOutreachPage() {
   const [posts, setPosts] = useState<any[]>([]);
   const [messages, setMessages] = useState<any[]>([]);
@@ -293,8 +310,9 @@ export default function LinkedInOutreachPage() {
                   className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
                   <option value="all">All Windows</option>
-                  <option value="r3600">⚡ Last 1 Hour (f_TPR=r3600)</option>
-                  <option value="r86400">📅 Last 24 Hours (f_TPR=r86400)</option>
+                  <option value="r3600">⚡ Last 1 Hour</option>
+                  <option value="r86400">📅 Last 24 Hours</option>
+                  <option value="r259200">🗓️ Last 3 Days</option>
                 </select>
               </div>
 
@@ -395,8 +413,9 @@ export default function LinkedInOutreachPage() {
               </div>
             ) : (
               displayPosts.map((post) => {
-                const isOneHour = post.time_window === 'r3600';
-                const score = post.match_score || 0;
+                const age = formatPostedAge(post.published_at);
+                const isOneHour = age.isUnderOneHour;
+                const score = Math.round(post.match_score || 0);
                 const isExcellent = score >= 85;
                 const isGood = score >= 70 && score < 85;
                 const isApplied = post.status?.startsWith('applied');
@@ -419,12 +438,20 @@ export default function LinkedInOutreachPage() {
                             <h3 className="font-bold text-sm sm:text-base text-slate-900 leading-tight">
                               {post.extracted_job_title || 'Engineering Opportunity'}
                             </h3>
-                            {isOneHour && (
-                              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1">
+                            <span
+                              className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full flex items-center gap-1 ${
+                                isOneHour
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
+                              }`}
+                            >
+                              {isOneHour ? (
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                                <span>&lt; 1h ago (r3600)</span>
-                              </span>
-                            )}
+                              ) : (
+                                <Clock className="w-2.5 h-2.5 text-slate-500" />
+                              )}
+                              <span>{age.label}</span>
+                            </span>
                             <span
                               className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 ${
                                 isExcellent
